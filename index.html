@@ -3,240 +3,146 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Face Tracking Test</title>
+<title>Wall Rush</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Rubik:wght@400;600;800&display=swap" rel="stylesheet">
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }</script>
 <style>
-/* VOICE: arcade test bench — playful but readable
-   IDEA: a wall with a hole cut in it; your face is the piece that must fit
-   PICTURE: the live mirrored camera with the hole outline drawn over it
-   COLOUR/TYPE: concrete-orange wall, ink black, hot-green "fit" accent; Bungee + Rubik
-   LAYOUT: title, camera stage, live readouts grid, controls */
-:root{--bg:#141210;--wall:#ff6a1a;--ink:#f6efe6;--dim:#a99e92;--fit:#3dff8a;--miss:#ff3d5a;--card:#211d19}
-*{box-sizing:border-box;min-width:0}
-html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Rubik,system-ui,sans-serif;overflow-x:clip}
-body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-header{padding:16px 16px 8px;display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
-h1{font:400 clamp(24px,7vw,40px)/1.05 Bungee,sans-serif;margin:0;color:var(--wall)}
-#fps{color:var(--dim);font-size:13px;white-space:nowrap}
-main{max-width:720px;margin:0 auto;padding:0 12px 24px}
-.stage{position:relative;width:100%;aspect-ratio:3/4;max-height:70vh;margin:0 auto;border-radius:18px;overflow:hidden;background:#000;
-  box-shadow:0 0 0 6px var(--wall),0 12px 40px #0008}
-.stage canvas{position:absolute;inset:0;width:100%;height:100%}
-video{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px}
-.overlay{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;background:radial-gradient(circle at 50% 40%,#2a231d,#0d0b09)}
-.overlay p{margin:0 0 16px;color:var(--dim);max-width:30ch}
-.hole-ico{width:120px;height:150px;border-radius:50%;border:6px dashed var(--wall);margin:0 auto 18px}
-button{font:600 17px Rubik,sans-serif;min-height:48px;padding:0 22px;border-radius:14px;border:0;background:var(--wall);color:#1a0d04;cursor:pointer}
-button.ghost{background:var(--card);color:var(--ink);border:2px solid #3a332c}
-button:focus-visible{outline:3px solid var(--fit);outline-offset:2px}
-#score{position:absolute;top:12px;left:12px;font:400 22px Bungee,sans-serif;color:var(--ink);text-shadow:0 2px 6px #000;display:none}
-#msg{position:absolute;bottom:14px;left:0;right:0;text-align:center;font:400 20px Bungee,sans-serif;text-shadow:0 2px 8px #000;display:none}
-.controls{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0 6px}
-.controls button{flex:1 1 140px}
-h2{font:800 15px Rubik,sans-serif;color:var(--dim);margin:18px 0 8px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
-.cell{background:var(--card);border-radius:12px;padding:10px 12px}
-.cell b{display:block;font-size:13px;color:var(--dim);font-weight:600}
-.cell span{font:800 22px Rubik,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
-.bar{height:8px;background:#3a332c;border-radius:4px;margin-top:6px;overflow:hidden}
-.bar i{display:block;height:100%;width:0;background:var(--fit);transition:width .08s}
-.note{color:var(--dim);font-size:13px;margin-top:16px}
-@media (prefers-reduced-motion:reduce){.bar i{transition:none}}
+:root{--sun:#ffd23f;--hot:#ff3fa4;--blue:#2f7bff;--red:#ff4f3a;--ok:#4dff8f}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#0b0820;color:#fff;font:18px/1.4 Rubik,system-ui,sans-serif}
+#stage,#stage canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+.hide{display:none!important}
+button{font:700 18px Rubik,sans-serif;min-height:52px;padding:0 24px;border-radius:16px;border:0;cursor:pointer;background:var(--hot);color:#fff}
+button.alt{background:var(--blue)}
+button.ghost{background:rgba(15,10,30,.75);border:2px solid rgba(255,255,255,.25);font-size:14px;min-height:38px;padding:0 12px;border-radius:10px}
+button:focus-visible{outline:3px solid var(--sun);outline-offset:3px}
+
+/* start screen */
+#menu{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 50% 30%,rgba(90,40,140,.55),rgba(8,5,20,.92))}
+.card{width:min(820px,100%);text-align:center}
+h1{font:400 clamp(56px,11vw,130px)/.9 Bungee,sans-serif;margin:0;color:var(--sun);text-shadow:0 7px 0 #b8227a,0 16px 40px #000}
+.tag{margin:14px 0 26px;font-size:21px;color:#f1e6ff}
+.modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px;text-align:left}
+.mode{display:flex;flex-direction:column;background:rgba(20,12,40,.82);border:2px solid rgba(255,255,255,.15);border-radius:20px;padding:18px}
+.mode h3{margin:0 0 6px;font-size:23px}.mode p{margin:0 0 14px;color:#d8cde8;font-size:16px;flex:1}.mode button{width:100%}
+.lb{margin-top:18px;background:rgba(20,12,40,.7);border-radius:18px;padding:14px 18px;text-align:left}
+.lb h4{margin:0 0 8px;font-size:15px;color:#cbb8e8;font-weight:600}
+#board{list-style:none;margin:0;padding:0;columns:2;column-gap:28px}
+#board li{display:flex;justify-content:space-between;gap:10px;font-size:16px;padding:2px 0;break-inside:avoid}
+#board li b{font-variant-numeric:tabular-nums}#board .empty{color:#a898c2}
+.setup-tip{margin-top:12px;color:#bfaedc;font-size:15px}
+
+/* setup */
+#setup{position:fixed;left:24px;bottom:24px;z-index:12;width:min(460px,calc(100vw - 48px));background:rgba(12,8,26,.88);border-radius:22px;padding:16px;border:2px solid rgba(255,255,255,.15)}
+#prev{width:100%;aspect-ratio:16/9;border-radius:12px;background:#000;display:block}
+#instr{font:800 clamp(24px,3vw,34px)/1.1 Rubik,sans-serif;margin:14px 0 6px}
+#sub{color:#d6c9ea;margin:0;font-size:17px}
+.bar{height:10px;border-radius:5px;background:rgba(255,255,255,.15);margin-top:12px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--ok)}
+
+/* hud */
+#hud{position:fixed;inset:0;z-index:10;pointer-events:none}
+.pc{position:absolute;top:16px;min-width:210px;background:rgba(12,8,26,.72);border-radius:18px;padding:10px 16px;border:3px solid var(--blue)}
+#p1{left:16px}#p2{right:16px;border-color:var(--red);text-align:right}
+.pc .nm{font:800 15px Rubik;opacity:.8}.pc .sc{font:400 clamp(30px,3.6vw,48px)/1 Bungee,sans-serif}
+.pc .lv{display:flex;gap:6px;margin-top:6px}#p2 .lv{justify-content:flex-end}
+.pc .lv i{width:22px;height:20px;background:rgba(255,255,255,.18);clip-path:path('M11 19 L2 10 A5 5 0 0 1 11 3 A5 5 0 0 1 20 10 Z')}
+.pc .lv i.on{background:#ff4f6d}
+.pc .cb{font:800 15px Rubik;color:var(--sun);min-height:20px}
+.pc.out{opacity:.45}
+#wallName{position:absolute;top:18px;left:50%;transform:translateX(-50%);font:800 clamp(18px,2vw,26px) Rubik;text-shadow:0 2px 8px #000;white-space:nowrap}
+#matchBox{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);background:rgba(12,8,26,.7);border-radius:16px;padding:8px 14px 4px;text-align:center}
+#matchBox span{font:800 13px Rubik;color:#d6c9ea;letter-spacing:.02em}
+#match{display:block;width:150px;height:84px}
+.jd{position:absolute;top:34%;transform:translate(-50%,-50%);font:400 clamp(44px,7vw,96px)/1 Bungee,sans-serif;text-align:center;text-shadow:0 5px 0 rgba(0,0,0,.6);opacity:0;white-space:nowrap}
+.jd small{display:block;font:800 clamp(18px,2.2vw,28px) Rubik;color:#fff;margin-top:8px}
+#j1{left:28%}#j2{left:72%}
+.jd.pop{animation:pop 1.3s ease-out}
+@keyframes pop{0%{opacity:0;transform:translate(-50%,-50%) scale(.4)}12%{opacity:1;transform:translate(-50%,-50%) scale(1.15)}22%{transform:translate(-50%,-50%) scale(1)}80%{opacity:1}100%{opacity:0;transform:translate(-50%,-70%)}}
+#flash{position:absolute;top:22%;left:50%;transform:translateX(-50%);font:800 clamp(24px,3vw,40px) Rubik;text-shadow:0 3px 10px #000;white-space:nowrap}
+#prompt{position:fixed;left:0;right:0;top:28%;z-index:11;text-align:center;pointer-events:none;padding:0 20px}
+#pBig{font:400 clamp(40px,7vw,96px)/1 Bungee,sans-serif;color:var(--sun);text-shadow:0 5px 0 #b8227a,0 10px 30px rgba(0,0,0,.6)}
+#pSmall{font:800 clamp(18px,2.3vw,30px) Rubik;margin-top:12px;text-shadow:0 2px 10px #000}
+#pbar{width:min(360px,60vw);margin:16px auto 0}
+#tools{position:fixed;right:12px;bottom:12px;z-index:14;display:flex;gap:6px;opacity:.8}
+body.playing:not(.poke) #tools{opacity:0;pointer-events:none;transition:opacity .4s}
+
+/* game over */
+#over{position:fixed;inset:0;z-index:15;display:grid;place-items:center;background:rgba(8,5,20,.6);padding:20px}
+#over .card{background:rgba(20,12,40,.92);border-radius:26px;padding:26px;border:3px solid var(--sun)}
+#over h2{font:400 clamp(30px,4vw,48px) Bungee,sans-serif;margin:0;color:var(--sun)}
+#over .big{font:400 clamp(48px,8vw,96px)/1 Bungee,sans-serif;margin:10px 0}
+#over p{margin:6px 0;color:#e2d6f5}#over .rank{color:var(--sun);font-weight:800}
+#over .duo{display:flex;gap:16px;justify-content:center;margin:10px 0}
+#over .duo div{background:rgba(255,255,255,.07);border-radius:16px;padding:12px 20px;font:400 34px Bungee,sans-serif;min-width:170px}
+#over .duo .c1{border:3px solid var(--blue)}#over .duo .c2{border:3px solid var(--red)}
+#over .duo b{display:block;font:800 15px Rubik}#over .duo small{display:block;font:600 14px Rubik;color:#d6c9ea}
+.nm{display:flex;gap:10px;align-items:center;justify-content:center;margin:12px 0;font-weight:700}
+.nm input{font:600 18px Rubik;padding:10px 12px;border-radius:12px;border:2px solid #fff3;background:#0006;color:#fff;width:200px}
+.btns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px}
+#overHint{margin-top:12px;font-weight:800;color:var(--ok)}
+#dev{position:fixed;left:14px;bottom:14px;z-index:13;width:360px;background:rgba(0,0,0,.8);border-radius:12px;padding:10px;font:12px/1.35 ui-monospace,Menlo,monospace;pointer-events:none}
+#devcv{width:100%;aspect-ratio:16/9;border-radius:8px;background:#111;display:block;margin-bottom:6px}
+#devtxt{margin:0;white-space:pre-wrap}
+#err{position:fixed;inset:0;z-index:30;display:grid;place-items:center;background:rgba(0,0,0,.85);padding:24px;text-align:center}
+#err div{max-width:560px}#err h2{font:400 34px Bungee,sans-serif;color:var(--sun);margin:0 0 12px}
+@media (max-width:700px){.pc{min-width:150px;padding:8px 12px}#wallName{top:auto;bottom:118px}#board{columns:1}}
+@media (prefers-reduced-motion:reduce){.jd.pop{animation-duration:.01s;opacity:1}}
 </style>
 </head>
 <body>
-<header>
-  <h1>Face Test</h1>
-  <span id="fps">not started</span>
-</header>
-<main>
-  <div class="stage" id="stage">
-    <canvas id="cv"></canvas>
-    <div id="score">0</div>
-    <div id="msg"></div>
-    <div class="overlay" id="ov">
-      <div>
-        <div class="hole-ico"></div>
-        <p id="ovText">Uses your front camera to track your head and face. The video stays on your phone.</p>
-        <button id="start">Start camera</button>
-      </div>
+<div id="stage"></div>
+
+<div id="hud" class="hide">
+  <div class="pc" id="p1"><div class="nm">PLAYER 1</div><div class="sc">0</div><div class="lv"></div><div class="cb"></div></div>
+  <div class="pc hide" id="p2"><div class="nm">PLAYER 2</div><div class="sc">0</div><div class="lv"></div><div class="cb"></div></div>
+  <div id="wallName"></div>
+  <div class="jd" id="j1"></div><div class="jd" id="j2"></div>
+  <div id="flash" class="hide"></div>
+  <div id="matchBox"><span>MATCH THIS</span><canvas id="match" width="300" height="168"></canvas></div>
+</div>
+<div id="prompt" class="hide"><div id="pBig"></div><div id="pSmall"></div><div class="bar" id="pbar"><i></i></div></div>
+
+<div id="setup" class="hide">
+  <canvas id="prev" width="384" height="216"></canvas>
+  <div id="instr">Starting camera…</div>
+  <p id="sub"></p>
+  <div class="bar" id="sbar"><i></i></div>
+</div>
+
+<div id="tools" class="hide">
+  <button class="ghost" id="bMusic">Music: on</button>
+  <button class="ghost" id="bDev">Dev</button>
+  <button class="ghost" id="bRecal">Recalibrate</button>
+  <button class="ghost" id="bMenu">Menu</button>
+  <button class="ghost" id="bFull">Full screen</button>
+</div>
+<div id="dev" class="hide"><canvas id="devcv" width="384" height="216"></canvas><pre id="devtxt"></pre></div>
+
+<div id="menu">
+  <div class="card">
+    <h1>WALL RUSH</h1>
+    <p class="tag">A wall with a hole in it is coming for you. Twist your whole body into the shape — or get knocked into the pool.</p>
+    <div class="modes">
+      <div class="mode"><h3>Solo</h3><p>Three lives. Every wall comes faster and the shapes get harder. Pass the phone, beat the high score.</p><button id="mSolo">Play solo</button></div>
+      <div class="mode"><h3>2 Players</h3><p>Stand side by side. Each of you gets your own hole in the same wall. Last one dry wins.</p><button class="alt" id="mDuo">Play with 2</button></div>
     </div>
+    <div class="lb"><h4>High scores on this device</h4><ul id="board"></ul></div>
+    <p class="setup-tip">Setup: phone in landscape, front camera facing you, about waist high and ~10 ft back so it sees you head to feet. Mirror the phone to your TV.</p>
   </div>
-  <video id="vid" playsinline muted autoplay></video>
+</div>
 
-  <div class="controls">
-    <button class="ghost" id="recenter">Re-center</button>
-    <button class="ghost" id="toggleDots">Hide face mesh</button>
-    <button class="ghost" id="toggleGame">Fit test: on</button>
+<div id="over" class="hide">
+  <div class="card">
+    <h2>Game over</h2>
+    <div id="overBody"></div>
+    <div class="btns"><button id="oAgain">Play again</button><button class="alt" id="oNext">Next player</button><button class="ghost" id="oMenu">Menu</button></div>
+    <div id="overHint">Raise both hands to play again</div>
   </div>
+</div>
 
-  <h2>Head</h2>
-  <div class="grid">
-    <div class="cell"><b>Turn (left / right)</b><span id="yaw">–</span></div>
-    <div class="cell"><b>Nod (up / down)</b><span id="pitch">–</span></div>
-    <div class="cell"><b>Tilt</b><span id="roll">–</span></div>
-    <div class="cell"><b>Position (x, y)</b><span id="pos">–</span></div>
-    <div class="cell"><b>Closeness</b><span id="size">–</span></div>
-    <div class="cell"><b>Face found</b><span id="found">–</span></div>
-  </div>
-
-  <h2>Expressions</h2>
-  <div class="grid" id="expr"></div>
-
-  <p class="note">Fit test: move and tilt your head so the green face outline lines up with the orange hole, then hold still for a moment. That's the core move for the hole-in-the-wall game.</p>
-</main>
-
-<script type="module">
-{
-const $ = id => document.getElementById(id);
-const cv = $('cv'), ctx = cv.getContext('2d'), vid = $('vid');
-const EXPR = [
-  ['eyeBlinkLeft','Blink left'],['eyeBlinkRight','Blink right'],['jawOpen','Mouth open'],
-  ['mouthSmileLeft','Smile'],['browInnerUp','Eyebrows up'],['cheekPuff','Puff cheeks']
-];
-$('expr').innerHTML = EXPR.map(([k,l]) => `<div class="cell"><b>${l}</b><span id="e_${k}">–</span><div class="bar"><i id="b_${k}"></i></div></div>`).join('');
-
-let landmarker = null, running = false, showDots = true, game = true;
-let base = null, calib = [], lastT = 0, frames = 0, fpsT = performance.now();
-let target = null, holdStart = 0, score = 0, msgUntil = 0;
-
-const say = t => { $('ovText').textContent = t; };
-
-async function loadModel(){
-  const V = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
-  const files = await V.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
-  const opts = d => ({
-    baseOptions:{ modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task', delegate:d },
-    runningMode:'VIDEO', numFaces:1, outputFaceBlendshapes:true
-  });
-  try { return await V.FaceLandmarker.createFromOptions(files, opts('GPU')); }
-  catch(e){ return await V.FaceLandmarker.createFromOptions(files, opts('CPU')); }
-}
-
-$('start').onclick = async () => {
-  if (!window.isSecureContext){ say('This page needs to be opened over https:// for the camera to work.'); return; }
-  if (!navigator.mediaDevices?.getUserMedia){ say('This browser does not allow camera access here. Try Safari or Chrome directly (not inside another app).'); return; }
-  $('start').disabled = true; say('Asking for camera…');
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:'user', width:{ideal:640}, height:{ideal:480} }, audio:false });
-    vid.srcObject = stream; await vid.play();
-  } catch(e){ say('Camera blocked: ' + (e.name === 'NotAllowedError' ? 'permission was denied. Allow camera for this site in your browser settings, then reload.' : e.message)); $('start').disabled = false; return; }
-  say('Loading face tracker (first time takes a few seconds)…');
-  try { landmarker = await loadModel(); }
-  catch(e){ say('Could not load the face tracker: ' + e.message); $('start').disabled = false; return; }
-  $('ov').style.display = 'none'; $('score').style.display = game ? 'block' : 'none';
-  running = true; resize(); requestAnimationFrame(loop);
-};
-
-function resize(){
-  const r = cv.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2);
-  cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
-}
-new ResizeObserver(resize).observe($('stage'));
-
-// cover-crop the camera frame into the canvas; returns a mapper for normalized landmarks (mirrored)
-function crop(){
-  const W = cv.width, H = cv.height, vw = vid.videoWidth, vh = vid.videoHeight;
-  const s = Math.max(W / vw, H / vh), dw = vw * s, dh = vh * s, ox = (W - dw) / 2, oy = (H - dh) / 2;
-  return { W, H, draw(){ ctx.save(); ctx.translate(W, 0); ctx.scale(-1, 1); ctx.drawImage(vid, ox, oy, dw, dh); ctx.restore(); },
-           map: p => ({ x: W - (ox + p.x * dw), y: oy + p.y * dh }) };
-}
-
-const deg = r => r * 180 / Math.PI;
-const fmt = (v, neg, pos) => Math.abs(v) < 3 ? 'center' : `${Math.round(Math.abs(v))}° ${v < 0 ? neg : pos}`;
-
-function measure(lm, m){
-  const P = i => m.map(lm[i]);
-  const eL = P(33), eR = P(263), nose = P(1), top = P(10), chin = P(152), cL = P(234), cR = P(454);
-  // on the mirrored picture, the eye drawn on the left side vs right side
-  const [a, b] = eL.x < eR.x ? [eL, eR] : [eR, eL];
-  const roll = deg(Math.atan2(b.y - a.y, b.x - a.x));
-  const [l, r] = cL.x < cR.x ? [cL, cR] : [cR, cL];
-  const yawRatio = (nose.x - l.x) / (r.x - l.x || 1);
-  const pitchRatio = (nose.y - top.y) / (chin.y - top.y || 1);
-  const w = Math.hypot(r.x - l.x, r.y - l.y), h = Math.hypot(chin.x - top.x, chin.y - top.y);
-  const cx = (top.x + chin.x) / 2, cy = (top.y + chin.y) / 2;
-  return { roll, yawRatio, pitchRatio, w, h, cx, cy };
-}
-
-function newTarget(m, f){
-  const W = m.W, H = m.H;
-  target = { x: W * (0.3 + Math.random() * 0.4), y: H * (0.32 + Math.random() * 0.36),
-             a: (Math.random() * 50 - 25), w: f.w * 1.15, h: f.h * 1.1 };
-  holdStart = 0;
-}
-
-function ellipse(x, y, w, h, a, color, width, dash){
-  ctx.save(); ctx.translate(x, y); ctx.rotate(a * Math.PI / 180);
-  ctx.setLineDash(dash || []); ctx.lineWidth = width; ctx.strokeStyle = color;
-  ctx.beginPath(); ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
-}
-
-function loop(t){
-  if (!running) return;
-  requestAnimationFrame(loop);
-  if (vid.readyState < 2 || t === lastT) return;
-  lastT = t;
-  const m = crop(); m.draw();
-  const res = landmarker.detectForVideo(vid, performance.now());
-  const dpr = cv.width / cv.getBoundingClientRect().width;
-  frames++;
-  if (t - fpsT > 1000){ $('fps').textContent = `${Math.round(frames * 1000 / (t - fpsT))} fps`; frames = 0; fpsT = t; }
-
-  const lm = res.faceLandmarks?.[0];
-  $('found').textContent = lm ? 'yes' : 'no';
-  if (!lm){ holdStart = 0; if (target && game) ellipse(target.x, target.y, target.w, target.h, target.a, '#ff6a1a', 6 * dpr, [14 * dpr, 10 * dpr]); return; }
-
-  if (showDots){
-    ctx.fillStyle = 'rgba(61,255,138,.75)';
-    const r = 1.4 * dpr;
-    for (let i = 0; i < lm.length; i += 2){ const p = m.map(lm[i]); ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2); }
-  }
-
-  const f = measure(lm, m);
-  if (!base){ calib.push(f); if (calib.length >= 20){ base = { yaw: avg('yawRatio'), pitch: avg('pitchRatio') }; calib = []; } }
-  const yaw = base ? deg(Math.asin(Math.max(-1, Math.min(1, (f.yawRatio - base.yaw) * 2.2)))) : 0;
-  const pitch = base ? (base.pitch - f.pitchRatio) * 300 : 0;
-
-  $('yaw').textContent = base ? fmt(yaw, 'left', 'right') : 'calibrating';
-  $('pitch').textContent = base ? fmt(pitch, 'down', 'up') : 'calibrating';
-  $('roll').textContent = fmt(f.roll, 'left', 'right');
-  $('pos').textContent = `${Math.round(f.cx / m.W * 100)}, ${Math.round(f.cy / m.H * 100)}`;
-  $('size').textContent = `${Math.round(f.w / m.W * 100)}%`;
-
-  const bs = res.faceBlendshapes?.[0]?.categories || [];
-  const get = n => bs.find(c => c.categoryName === n)?.score ?? 0;
-  for (const [k] of EXPR){
-    const v = k === 'mouthSmileLeft' ? (get('mouthSmileLeft') + get('mouthSmileRight')) / 2 : get(k);
-    $('e_' + k).textContent = Math.round(v * 100) + '%';
-    $('b_' + k).style.width = Math.round(v * 100) + '%';
-  }
-
-  if (game){
-    if (!target) newTarget(m, f);
-    const dist = Math.hypot(f.cx - target.x, f.cy - target.y) / m.W;
-    const fits = dist < 0.07 && Math.abs(f.roll - target.a) < 9;
-    ellipse(target.x, target.y, target.w, target.h, target.a, fits ? '#3dff8a' : '#ff6a1a', 7 * dpr, fits ? [] : [14 * dpr, 10 * dpr]);
-    ellipse(f.cx, f.cy, f.w, f.h, f.roll, fits ? '#3dff8a' : '#f6efe6', 3 * dpr);
-    if (fits){
-      holdStart ||= t;
-      const p = Math.min(1, (t - holdStart) / 700);
-      ctx.save(); ctx.strokeStyle = '#3dff8a'; ctx.lineWidth = 10 * dpr; ctx.beginPath();
-      ctx.arc(target.x, target.y - target.h / 2 - 24 * dpr, 14 * dpr, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2); ctx.stroke(); ctx.restore();
-      if (p >= 1){ score++; $('score').textContent = score; flash('FIT!'); newTarget(m, f); }
-    } else holdStart = 0;
-  }
-  if (msgUntil && t > msgUntil){ $('msg').style.display = 'none'; msgUntil = 0; }
-}
-
-function avg(k){ return calib.reduce((s, c) => s + c[k], 0) / calib.length; }
-function flash(text){ const el = $('msg'); el.textContent = text; el.style.color = '#3dff8a'; el.style.display = 'block'; msgUntil = performance.now() + 800; }
-
-$('recenter').onclick = () => { base = null; calib = []; };
-$('toggleDots').onclick = e => { showDots = !showDots; e.target.textContent = showDots ? 'Hide face mesh' : 'Show face mesh'; };
-$('toggleGame').onclick = e => { game = !game; target = null; e.target.textContent = 'Fit test: ' + (game ? 'on' : 'off'); $('score').style.display = game && running ? 'block' : 'none'; };
-}
-</script>
+<div id="err" class="hide"><div><h2 id="errT">Camera blocked</h2><p id="errP"></p><button id="errB">OK</button></div></div>
+<video id="vid" playsinline muted style="position:fixed;width:1px;height:1px;opacity:0;pointer-events:none"></video>
+<script type="module" src="js/main.js?v=1"></script>
 </body>
 </html>
