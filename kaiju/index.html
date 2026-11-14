@@ -52,6 +52,7 @@ button:focus-visible{outline:3px solid var(--sun);outline-offset:3px}
 #tools{position:absolute;top:12px;right:12px;display:flex;gap:6px;pointer-events:auto;opacity:.75}
 #tools button{font-size:13px;min-height:36px;padding:0 10px;border-radius:10px}
 #tools:hover{opacity:1}
+body.playing:not(.poke) #tools{opacity:0;pointer-events:none;transition:opacity .4s}
 @media (max-width:900px){#tools{top:auto;bottom:10px}}
 .pop{position:absolute;transform:translate(-50%,-50%);font:400 30px Bungee,sans-serif;color:var(--sun);text-shadow:0 3px 0 #000;white-space:nowrap;text-align:center;line-height:1}
 .pop small{display:block;font:800 16px Rubik,sans-serif;color:#fff}
@@ -78,6 +79,7 @@ button:focus-visible{outline:3px solid var(--sun);outline-offset:3px}
     <button class="ghost" id="bReset" title="Reset building (B)">Reset</button>
     <button class="ghost" id="bShake">Shake</button>
     <button class="ghost" id="bDev" title="Developer view (D)">Dev</button>
+    <button class="ghost" id="bTurns">Head turns: on</button>
     <button class="ghost" id="bFull">Full screen</button>
   </div>
 </div>
@@ -111,6 +113,6 @@ button:focus-visible{outline:3px solid var(--sun);outline-offset:3px}
 <div id="err" class="hide"><div><h2 id="errT">Camera blocked</h2><p id="errP"></p><button id="errB">Try again</button></div></div>
 
 <video id="vid" playsinline muted style="position:fixed;width:1px;height:1px;opacity:0;pointer-events:none"></video>
-<script type="module" src="js/main.js?v=3"></script>
+<script type="module" src="js/main.js?v=4"></script>
 </body>
 </html>

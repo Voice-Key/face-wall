@@ -417,7 +417,7 @@ function acMesh() {
 export class City {
   constructor(scene, fx, sound, onScore) {
     Object.assign(this, { scene, fx, sound, onScore });
-    this.statics = [];
+    this.statics = []; this.walls = []; // walls: every building footprint, for walking collision
     this.mats = {
       concrete: new THREE.MeshStandardMaterial({ color: 0xcfc8bb, roughness: 0.9 }),
       roof: new THREE.MeshStandardMaterial({ color: 0x9b9a95, roughness: 0.95 }),
@@ -514,6 +514,7 @@ export class City {
       const h = Math.round((near ? 6 + R() * 14 : 12 + R() * (dist > 120 ? 60 : 38)) / 4.5) * 4.5;
       const geo = boxUV(w, h, d), mtx = M4(x, h / 2, z), wi = Math.floor(R() * wallMats.length);
       merge.add('w' + wi, geo, mtx, [0, 1, 4, 5]); merge.add('roof', geo, mtx, [2]);
+      this.walls.push({ x0: x - w / 2, x1: x + w / 2, z0: z - d / 2, z1: z + d / 2 });
       if (dist < 90) { const c = { min: new V(x - w / 2, 0, z - d / 2), max: new V(x + w / 2, h, z + d / 2) }; this.statics.push(c); this.fx.colliders.push(c); }
       if (R() < 0.5 && dist < 200) { // rooftop clutter
         const ox = x + (R() - .5) * w * 0.5, oz = z + (R() - .5) * d * 0.5;
@@ -602,6 +603,19 @@ export class City {
     let best = null, bd = Infinity;
     for (const p of this.props) { if (p === exclude || p.state === 'held') continue; const d = p.pos.distanceTo(pos) - p.radius; if (d < reach && d < bd) { bd = d; best = p; } }
     return best;
+  }
+
+  // can the kaiju (a circle of radius r at x,z) stand here?
+  blocked(x, z, r) {
+    const hit = (x0, x1, z0, z1) => x > x0 - r && x < x1 + r && z > z0 - r && z < z1 + r;
+    for (const w of this.walls) if (hit(w.x0, w.x1, w.z0, w.z1)) return true;
+    for (const c of this.statics) if (c.max.y > 3 && hit(c.min.x, c.max.x, c.min.z, c.max.z)) return true;
+    const T = this.tower;
+    if (T.chunks.some(ch => ch.L <= 1 && ch.alive && ch.attached)) if (hit(T.x - T.W / 2, T.x + T.W / 2, T.z - T.D / 2, T.z + T.D / 2)) return true;
+    return Math.abs(x) > 230 || z > 110 || z < -290;
+  }
+  crushUnderfoot(p, r) {
+    for (const pr of this.props) if (pr.state === 'rest' && !pr.wrecked && pr.pos.y < 4 && Math.hypot(pr.pos.x - p.x, pr.pos.z - p.z) < r + pr.radius) pr.wreck('STOMP');
   }
 
   update(dt) { this.tower.update(dt); for (const p of this.props) p.update(dt); }

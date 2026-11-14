@@ -8,6 +8,16 @@ Options: add `?lowfx` (no shadows, half resolution) for weak laptops, `?sim` for
 - Milestone 2 (one punchable building, smash, grab/throw): built and tested with simulated input.
 - Milestones 3–6: not started.
 
+## Update 3 — low phone angle + marching + head turns
+- Recommended setup: phone in landscape at about waist height, 7–9 ft back, tilted slightly up, centred under the TV. The front camera should see your head down to your knees.
+- New calibration step 2, "Point both arms straight at the screen". It learns which direction the camera sees as forward and rotates every copied arm direction so that pointing at the TV means straight ahead (`AIM_CAL`). This fixes low, high and off-centre cameras. The dev view shows the correction in degrees.
+- Marching: alternating knee lifts (hip→knee, in shoulder widths) above 0.30 count as a step. It re-arms below 0.14 and needs the other knee next, or a 0.9 s gap. The standing baseline drifts slowly with your stance. Each step keeps the kaiju walking for 0.75 s at 5 units/s along the current heading, with a stomp sound, a small jolt and dust.
+- Walking stops 6.5 units from any building footprint and 9 units short of a wall straight ahead. Parked props underfoot get stomped (+points). A strong punch plants the kaiju.
+- Head turns (brief milestone 3 values): yaw past 15° for 120 ms turns the view 90° over 240 ms. It re-arms after the head is within 7° for 180 ms. Attacks are suppressed while the view turns, and there's a toolbar toggle to switch turns off.
+- Phones: render at pixel ratio 1 with 1024 px shadows.
+- The toolbar auto-hides during play. Touch or move the mouse to bring it back.
+- Tests: march unit test (standing still and weight-shifting = 0 steps, 8 knee lifts = 8 steps). Aim-pose detection with level and low cameras. Browser sim: marching moves and stops when steps end, stops before the tower, one turn per gesture, two turns face backward, no hits during turns. Full setup flow with a simulated low camera ends with a forward pose mapped to straight ahead.
+
 ## Update 2 — arms copy the real arm pose (after first real playtest: "arms don't go where mine go")
 - Old method: tracked only the hand's screen position and guessed depth from palm size, so arm movement felt jumpy and disconnected.
 - New method: each kaiju arm copies the player's own shoulder→elbow→wrist directions from the pose skeleton. Depth comes from foreshortening: a segment that looks shorter than its calibrated length is pointing at the camera, which maps to pointing into the city.

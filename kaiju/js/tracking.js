@@ -85,7 +85,8 @@ function classify(c) {
   return 'other';
 }
 
-const DEF_UPPER = 0.85, DEF_FORE = 0.8; // arm segment lengths in shoulder widths, before calibration
+const DEF_UPPER = 0.85, DEF_FORE = 0.8;
+export const MARCH_UP = 0.3, MARCH_DOWN = 0.14; // knee lift (shoulder widths) that counts as a step / resets it // arm segment lengths in shoulder widths, before calibration
 
 function newSide() {
   const F = () => new OneEuro(1.4, 0.7);
@@ -128,7 +129,8 @@ export class Body {
       st.sw = this.swS; st.sc = { x: (ls.x + rs.x) / 2, y: (ls.y + rs.y) / 2 };
       const nose = lm[0], eL = lm[7], eR = lm[8];
       const em = { x: (eL.x + eR.x) / 2, y: (eL.y + eR.y) / 2 }, ed = Math.max(0.02, Math.abs(eR.x - eL.x));
-      st.yaw = clamp((nose.x - em.x) / ed * 100, -80, 80);
+      st.yaw = Math.atan2((nose.x - em.x) / ed, 0.5) * 180 / Math.PI; // ~degrees of head turn (left = negative)
+      st.headOK = nose.v > 0.6 && eL.v > 0.5 && eR.v > 0.5;
       st.pitch = (em.y - nose.y) / this.swS * 100;
       st.yawC = st.yaw - (this.calib?.yaw0 ?? 0);
       st.pitchC = st.pitch - (this.calib?.pitch0 ?? 0);
@@ -152,6 +154,7 @@ export class Body {
       for (const s of ['L', 'R']) { const w = s === 'L' ? wL : wR; if (asg[s] && w && d2(asg[s].c, w) > 0.9 * (this.swS || 0.3)) asg[s] = null; }
     }
     for (const side of ['L', 'R']) this.updateSide(side, asg[side], P, t);
+    this.updateMarch(P, t);
     this.buf.push(this.snapshot(P)); if (this.buf.length > 30) this.buf.shift();
   }
 
@@ -204,6 +207,39 @@ export class Body {
     } else if (t - S.lastHandT > 0.7) { S.shape = 'other'; S.curls = S.curls.map(v => v + (0.3 - v) * 0.2); }
   }
 
+  // Marching in place: alternating knee lifts. A step fires when a knee rises past the threshold.
+  updateMarch(P, t) {
+    const M = this.march ??= { steps: 0, lastStepT: -9, lastSide: null, up: { L: false, R: false }, lift: { L: 0, R: 0 }, base: { L: null, R: null }, knees: false };
+    const lm = P?.lm;
+    const vis = lm && [23, 24, 25, 26].every(i => lm[i].v > 0.5);
+    M.knees = !!vis && this.st.present;
+    if (!M.knees) { M.up.L = M.up.R = false; return; }
+    const sw = this.swS || 0.25;
+    for (const [s, hi, ki] of [['L', 23, 25], ['R', 24, 26]]) {
+      const rel = (lm[hi].y - lm[ki].y) / sw;          // ~ -1.3 standing; rises toward 0 as the knee lifts
+      if (M.base[s] == null) M.base[s] = rel;
+      if (!M.up[s] && rel < M.base[s] + 0.08) M.base[s] += (rel - M.base[s]) * 0.02; // drift with stance while standing
+      const lift = M.lift[s] = rel - M.base[s];
+      if (!M.up[s] && lift > MARCH_UP) {
+        M.up[s] = true;
+        if (M.lastSide !== s || t - M.lastStepT > 0.9) { M.steps++; M.lastStepT = t; M.lastSide = s; }
+      } else if (M.up[s] && lift < MARCH_DOWN) M.up[s] = false;
+    }
+  }
+
+  // "Point both arms at the screen": both arms straight and held forward (whatever direction the camera sees as forward)
+  armsForward() {
+    const L = this.hands.L, R = this.hands.R;
+    if (!L.tracked || !R.tracked) return null;
+    const dir = a => { const x = a.u3.x + a.f3.x, y = a.u3.y + a.f3.y, z = a.u3.z + a.f3.z; return norm3(x, y, z); };
+    const straight = a => a.u3.x * a.f3.x + a.u3.y * a.f3.y + a.u3.z * a.f3.z > 0.82;
+    const dl = dir(L), dr = dir(R);
+    if (!straight(L) || !straight(R)) return null;
+    if (dl.y < -0.7 || dr.y < -0.7 || Math.abs(dl.x) > 0.65 || Math.abs(dr.x) > 0.65) return null;
+    if (dl.x * dr.x + dl.y * dr.y + dl.z * dr.z < 0.8) return null; // both arms roughly parallel
+    return norm3(dl.x + dr.x, dl.y + dr.y, dl.z + dr.z);
+  }
+
   framing(lm, sw, sc) { // normalised (unsquared) coordinates
     if (lm[0].v < 0.5) return { ok: false, msg: 'Step in front of the camera' };
     if (lm[11].v < 0.5 || lm[12].v < 0.5) return { ok: false, msg: 'Bring your shoulders into view' };
@@ -233,7 +269,8 @@ export class Body {
 
   // Arms relaxed (hanging straight, side-on to the camera): true arm segment lengths and neutral head angle.
   captureRelax() {
-    this.calib = { sw: this.avg('sw'), yaw0: this.avg('yaw'), pitch0: this.avg('pitch') };
+    this.calib = { sw: this.avg('sw'), yaw0: this.avg('yaw'), pitch0: this.avg('pitch'), aim: null };
+    if (this.march) this.march.base = { L: null, R: null };
     for (const [s, up, fo] of [['L', 'upL', 'foL'], ['R', 'upR', 'foR']]) {
       const H = this.hands[s];
       H.Lu = H.Lu0 = clamp(this.avg(up) ?? DEF_UPPER, 0.5, 1.4); H.Lf = H.Lf0 = clamp(this.avg(fo) ?? DEF_FORE, 0.5, 1.4);

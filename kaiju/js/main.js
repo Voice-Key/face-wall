@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { Tracker, Body } from './tracking.js?v=3';
-import { Arms, SHOULDER, L1, L2, solveIK } from './arms.js?v=3';
-import { City } from './city.js?v=3';
-import { FX, Sound } from './fx.js?v=3';
+import { Tracker, Body } from './tracking.js?v=4';
+import { Arms, SHOULDER, L1, L2, solveIK } from './arms.js?v=4';
+import { City } from './city.js?v=4';
+import { FX, Sound } from './fx.js?v=4';
 
 const $ = id => document.getElementById(id);
 const V = THREE.Vector3;
@@ -23,14 +23,18 @@ export const TUNE = {
   AIM_UP_DEG: 9    // tilts copied arm directions up so a straight punch at the screen lands near the crosshair
 };
 const AIM_Q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), TUNE.AIM_UP_DEG * Math.PI / 180);
+const AIM_CAL = new THREE.Quaternion(); // learned in calibration: maps "arms pointed at the screen" to straight ahead (fixes low / off-centre cameras)
+const WALK = { SPEED: 5, HOLD: 0.75, ACC: 5 };                                  // marching: units/s, seconds a step keeps you moving
+const TURN = { ON_DEG: 15, ON_T: 0.12, OFF_DEG: 7, OFF_T: 0.18, ANIM: 0.24 };   // head-turn gesture
+const MOBILE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
 
-const settings = { reducedShake: false, dev: false };
+const settings = { reducedShake: false, dev: false, turns: true };
 try { Object.assign(settings, JSON.parse(localStorage.getItem('kaiju.settings') || '{}')); } catch (e) {}
 const save = () => { try { localStorage.setItem('kaiju.settings', JSON.stringify(settings)); } catch (e) {} };
 
 // ---- renderer / scene ----
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(LOWFX ? 0.5 : Math.min(devicePixelRatio || 1, 1.75));
+renderer.setPixelRatio(LOWFX ? 0.5 : MOBILE ? 1 : Math.min(devicePixelRatio || 1, 1.75));
 renderer.shadowMap.enabled = !LOWFX; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
 $('stage').appendChild(renderer.domElement);
@@ -42,6 +46,7 @@ const fx = new FX(scene), sound = new Sound();
 const city = new City(scene, fx, sound, onScore);
 city.camPos = rig.position; city.jolt = jolt;
 const arms = new Arms(camera);
+if (MOBILE) scene.traverse(o => { if (o.isDirectionalLight) o.shadow.mapSize.set(1024, 1024); });
 rig.updateMatrixWorld(true);
 function resize() {
   const w = innerWidth, h = innerHeight;
@@ -77,8 +82,8 @@ function applyInput(id, inp, t) {
   if (inp && inp.tracked) {
     h.tracked = true; h.shape = inp.shape; h.curls = inp.curls.slice(); h.roll = inp.roll || 0;
     if (inp.u3) { // camera: copy the player's own upper-arm and forearm directions
-      h.E.copy(S).addScaledVector(new V(inp.u3.x, inp.u3.y, inp.u3.z).applyQuaternion(AIM_Q), L1);
-      h.W.copy(h.E).addScaledVector(new V(inp.f3.x, inp.f3.y, inp.f3.z).applyQuaternion(AIM_Q), L2);
+      h.E.copy(S).addScaledVector(new V(inp.u3.x, inp.u3.y, inp.u3.z).applyQuaternion(AIM_CAL).applyQuaternion(AIM_Q), L1);
+      h.W.copy(h.E).addScaledVector(new V(inp.f3.x, inp.f3.y, inp.f3.z).applyQuaternion(AIM_CAL).applyQuaternion(AIM_Q), L2);
     } else { // mouse / test input: knows where the hand goes, solve the elbow
       h.xr = inp.xr; h.yr = inp.yr;
       const px = inp.xr * 15, py = -2 + inp.yr * 13, dir = new V(px, py, -14).normalize();
@@ -102,6 +107,7 @@ function applyInput(id, inp, t) {
 
 function gestures(h, t, dt) {
   if (state !== 'play') return;
+  if (turnT < 1) { h.armed = false; h.suppressUntil = t + 0.15; h.velHist = []; return; }
   const other = HANDS[h.id === 'L' ? 'R' : 'L'];
   if (h.grab) {
     if (h.shape === 'open' || h.shape === 'point') h.openT += dt; else h.openT = 0;
@@ -141,6 +147,7 @@ function gestures(h, t, dt) {
   const power = s > TUNE.HEAVY ? 2 : s > TUNE.BREAK ? 1 : 0;
   city.hit(hit, power, h.vel.clone().normalize(), smash ? 'smash' : 'punch', h.vel, `${h.id}${Math.round(t * 1000)}`);
   if (power === 2) jolt(1.0); else if (power === 1) jolt(0.45);
+  if (power >= 1) walkUntil = 0; // a strong punch plants the kaiju
   h.armed = false; h.hitR = h.r; h.lastHitPt = hit.point.clone(); h.stillT = 0;
   lastAction = { hand: h.id, kind: smash ? 'smash' : 'punch', power, speed: Math.round(s), r: +h.r.toFixed(2), by: h.armedBy };
   hitLog.push(lastAction); if (hitLog.length > 50) hitLog.shift();
@@ -160,6 +167,7 @@ function release(h, gentle) {
 }
 function clearGestures() {
   const t = now();
+  turnArmed = false; turnHoldT = 0; centerT = 0; walkUntil = 0;
   for (const h of Object.values(HANDS)) {
     if (h.grab) release(h, true);
     h.armed = false; h.stillT = 0; h.suppressUntil = t + 0.35; h.openT = 0; h.lastOpenT = -9; h.openNear = null;
@@ -185,7 +193,7 @@ let tracker = null, body = new Body(), lastVideoT = -1, trackFrames = 0, trackFp
 const sim = { // mouse/keyboard stand-in (add ?sim to the URL) and test hook
   L: { tracked: true, xr: -0.7, yr: 0.4, r: 0.15, shape: 'open', curls: [0, 0, 0, 0, 0], roll: 0 },
   R: { tracked: true, xr: 0.5, yr: 0.3, r: 0.15, shape: 'fist', curls: [1, 1, 1, 1, 1], roll: 0 },
-  present: true, bothUp: false
+  present: true, bothUp: false, march: { steps: 0 }, yaw: 0
 };
 let lastSimT = 0;
 function trackingTick(ms) {
@@ -241,12 +249,13 @@ const ui = {
 };
 function setState(s, info) {
   state = s; stateT = now(); holdT = 0;
-  const setupStates = ['perm', 'loading', 'framing', 'calibRelax', 'calibRaise'];
+  const setupStates = ['perm', 'loading', 'framing', 'calibRelax', 'calibAim'];
   ui.setup(setupStates.includes(s)); ui.sbar(0);
   if (!['ready', 'countdown', 'paused'].includes(s)) ui.prompt(null);
   $('menu').classList.toggle('hide', s !== 'menu');
   $('crosshair').classList.toggle('hide', s !== 'play');
   $('tools').classList.toggle('hide', s === 'menu'); $('score').classList.toggle('hide', s === 'menu');
+  document.body.classList.toggle('playing', s === 'play');
   if (s === 'perm') ui.instr('Allow camera access', 'Your browser will ask to use the camera. Video stays on this device.');
   if (s === 'paused') pauseReason = info || 'Tracking lost';
   syncTools();
@@ -263,14 +272,25 @@ function flow(dt) {
       ui.sbar(holdT / 1.0); break;
     case 'calibRelax':
       if (!B.framing.ok) { ui.instr(B.framing.msg, 'Step 1 of 2'); holdT = 0; ui.sbar(0); break; }
-      ui.instr('Face the screen, arms relaxed', 'Step 1 of 2 · Let your hands hang at your sides and look at the screen you’ll play on.');
-      if (body.armsRelaxed()) { holdT += dt; if (holdT > 1.2) { body.captureRelax(); sound.beep(880, 0.08); setState('calibRaise'); } } else holdT = 0;
+      ui.instr('Face the screen, arms relaxed', 'Step 1 of 2 · Let your hands hang straight at your sides and look at the screen you’ll play on.' +
+        (body.march?.knees ? '' : ' (Step back until your knees are in view if you want to march.)'));
+      if (body.armsRelaxed()) { holdT += dt; if (holdT > 1.2) { body.captureRelax(); AIM_CAL.identity(); aimAvg = null; sound.beep(880, 0.08); setState('calibAim'); } } else holdT = 0;
       ui.sbar(holdT / 1.2); break;
-    case 'calibRaise': {
-      const L = body.hands.L, R = body.hands.R, both = L.tracked && L.fromHand && R.tracked && R.fromHand;
-      ui.instr(both ? 'Raise both hands comfortably' : 'Bring both hands into view', 'Step 2 of 2 · Hands about head height, palms toward the screen. Hold still.');
-      if (body.handsRaised(0.35)) { holdT += dt; if (holdT > 1.2) { body.captureRaise(); sound.beep(1100, 0.1); needDown = true; setState('ready'); } } else holdT = 0;
-      ui.sbar(holdT / 1.2); break;
+    case 'calibAim': {
+      const d = body.armsForward();
+      ui.instr('Point both arms straight at the screen', 'Step 2 of 2 · Arms out in front like you’re pushing the TV away. Hold still.');
+      if (d) {
+        const v = new V(d.x, d.y, d.z);
+        if (aimAvg && aimAvg.angleTo(v) > 0.25) { aimAvg = null; holdT = 0; }
+        aimAvg = aimAvg ? aimAvg.lerp(v, 0.15).normalize() : v.clone();
+        holdT += dt;
+        if (holdT > 1.0) {
+          AIM_CAL.setFromUnitVectors(aimAvg, new V(0, 0, -1));
+          aimDeg = Math.round(THREE.MathUtils.radToDeg(aimAvg.angleTo(new V(0, 0, -1))));
+          body.captureRaise(); sound.beep(1100, 0.1); needDown = true; setState('ready');
+        }
+      } else holdT = Math.max(0, holdT - dt * 2);
+      ui.sbar(holdT / 1.0); break;
     }
     case 'ready':
       if (needDown) { ui.prompt('Lower your hands', 'then raise both hands to start'); if (!(SIM ? sim.bothUp : body.handsRaised(0.2))) needDown = false; }
@@ -297,7 +317,51 @@ function flow(dt) {
       break;
   }
 }
-let countdownNote = 'Get ready';
+let countdownNote = 'Get ready', aimAvg = null, aimDeg = 0;
+
+// ---- marching (walk forward) and head turns (90° view turns) ----
+let walkUntil = 0, walkSpeed = 0, lastSteps = 0, stepPhase = 0;
+let heading = 0, headingFrom = 0, headingTo = 0, turnT = 1, turnArmed = true, turnHoldT = 0, centerT = 0;
+function locomotion(dt) {
+  const t = now(), playing = state === 'play';
+  const M = SIM ? sim.march : body.march;
+  if (M && M.steps !== lastSteps) { lastSteps = M.steps; if (playing) { walkUntil = t + WALK.HOLD; stomp(); } }
+  const want = playing && t < walkUntil ? WALK.SPEED : 0;
+  walkSpeed += (want - walkSpeed) * Math.min(1, dt * WALK.ACC);
+  if (walkSpeed < 0.02) walkSpeed = 0;
+  if (walkSpeed > 0) {
+    const fwd = new V(-Math.sin(heading), 0, -Math.cos(heading));
+    const next = rig.position.clone().addScaledVector(fwd, walkSpeed * dt);
+    const ahead = next.clone().addScaledVector(fwd, 9); // keep the kaiju's face a building-width back from walls
+    if (city.blocked(next.x, next.z, 6.5) || city.blocked(ahead.x, ahead.z, 3)) { walkSpeed = 0; walkUntil = 0; blockedT = t; }
+    else { rig.position.x = next.x; rig.position.z = next.z; }
+    city.crushUnderfoot(rig.position, 6);
+  }
+  if (playing && settings.turns) {
+    const yaw = SIM ? sim.yaw : body.st.yawC, ok = SIM || body.st.headOK;
+    if (turnArmed && ok && Math.abs(yaw) > TURN.ON_DEG) {
+      turnHoldT += dt;
+      if (turnHoldT > TURN.ON_T) { startTurn(yaw < 0 ? 1 : -1); turnArmed = false; turnHoldT = 0; centerT = 0; }
+    } else turnHoldT = 0;
+    if (!turnArmed) { if (ok && Math.abs(yaw) < TURN.OFF_DEG && turnT >= 1) { centerT += dt; if (centerT > TURN.OFF_T) turnArmed = true; } else centerT = 0; }
+  }
+  if (turnT < 1) {
+    turnT = Math.min(1, turnT + dt / TURN.ANIM);
+    const e = turnT < 0.5 ? 2 * turnT * turnT : 1 - Math.pow(-2 * turnT + 2, 2) / 2;
+    heading = headingFrom + (headingTo - headingFrom) * e;
+  }
+  rig.rotation.y = heading;
+  stepPhase += walkSpeed * dt * 1.4;
+  rig.position.y = 30 + Math.abs(Math.sin(stepPhase)) * 0.45 * (walkSpeed / WALK.SPEED) * (settings.reducedShake ? 0.3 : 1);
+  rig.updateMatrixWorld(true);
+}
+let blockedT = -9;
+function startTurn(dir) { headingFrom = heading; headingTo = Math.round((heading + dir * Math.PI / 2) / (Math.PI / 2)) * (Math.PI / 2); turnT = 0; sound.whoosh(0); }
+function stomp() {
+  sound.thud(0, 0.45); jolt(0.12);
+  const fwd = new V(-Math.sin(heading), 0, -Math.cos(heading));
+  fx.dustAt(rig.position.clone().addScaledVector(fwd, 6).setY(1), 2, 4);
+}
 function startCountdown() { lastCount = 0; clearGestures(); setState('countdown'); }
 
 async function startDevice() {
@@ -330,15 +394,17 @@ $('bShake').onclick = () => { settings.reducedShake = !settings.reducedShake; sa
 $('bDev').onclick = () => { settings.dev = !settings.dev; save(); syncTools(); };
 $('bReset').onclick = resetCity;
 $('bRecal').onclick = recalibrate;
+$('bTurns').onclick = () => { settings.turns = !settings.turns; save(); syncTools(); };
 $('bFull').onclick = () => { const d = document; (d.fullscreenElement ? d.exitFullscreen() : d.documentElement.requestFullscreen?.())?.catch?.(() => {}); };
 function syncTools() {
   $('bShake').textContent = settings.reducedShake ? 'Shake: low' : 'Shake';
   $('bDev').textContent = settings.dev ? 'Dev: on' : 'Dev';
+  $('bTurns').textContent = settings.turns ? 'Head turns: on' : 'Head turns: off';
   $('dev').classList.toggle('hide', !settings.dev || state === 'menu');
   $('oShake').checked = settings.reducedShake; $('oDev').checked = settings.dev;
 }
-function resetCity() { for (const h of Object.values(HANDS)) if (h.grab) release(h, true); city.reset(); score = 0; $('score').textContent = '0'; pops.forEach(p => p.el.remove()); pops.length = 0; }
-function recalibrate() { if (state === 'menu') return; clearGestures(); if (SIM) { setState('ready'); return; } body.calib = null; body.resetFilters(); setState('framing'); }
+function resetCity() { rig.position.set(0, 30, 0); heading = headingTo = headingFrom = 0; turnT = 1; walkSpeed = 0; walkUntil = 0; for (const h of Object.values(HANDS)) if (h.grab) release(h, true); city.reset(); score = 0; $('score').textContent = '0'; pops.forEach(p => p.el.remove()); pops.length = 0; }
+function recalibrate() { if (state === 'menu') return; clearGestures(); if (SIM) { setState('ready'); return; } body.calib = null; body.resetFilters(); AIM_CAL.identity(); setState('framing'); }
 addEventListener('keydown', e => {
   if (e.repeat) return;
   const k = e.key.toLowerCase();
@@ -350,9 +416,13 @@ addEventListener('keydown', e => {
     if (k === 'f') { const R = sim.R; R.shape = R.shape === 'fist' ? 'open' : 'fist'; R.curls = R.shape === 'fist' ? [1, 1, 1, 1, 1] : [0, 0, 0, 0, 0]; }
     if (k === 'g') { const L = sim.L; L.shape = L.shape === 'fist' ? 'open' : 'fist'; L.curls = L.shape === 'fist' ? [1, 1, 1, 1, 1] : [0, 0, 0, 0, 0]; }
     if (k === 'p') sim.present = !sim.present;
+    if (k === 'w') sim.march.steps++;
+    if (k === 'q') sim.yaw = -25; if (k === 'e') sim.yaw = 25;
   }
 });
-addEventListener('keyup', e => { if (SIM && e.key === ' ') sim.bothUp = false; });
+let pokeT = 0; // toolbar auto-hides during play; any pointer/touch brings it back for a few seconds
+for (const ev of ['pointermove', 'pointerdown']) addEventListener(ev, () => { document.body.classList.add('poke'); clearTimeout(pokeT); pokeT = setTimeout(() => document.body.classList.remove('poke'), 3000); });
+addEventListener('keyup', e => { if (SIM && e.key === ' ') sim.bothUp = false; if (SIM && 'qe'.includes(e.key.toLowerCase())) sim.yaw = 0; });
 if (SIM) {
   addEventListener('mousemove', e => { sim.R.xr = (e.clientX / innerWidth - 0.5) * 3.2; sim.R.yr = (0.5 - e.clientY / innerHeight) * 3.4 + 0.2; });
   addEventListener('mousedown', e => { if (e.target.closest('button')) return; simPunch = true; });
@@ -368,6 +438,7 @@ function loop(ms) {
   if (SIM && !window.__kaiju.scripted) sim.R.r += ((simPunch ? 0.98 : 0.15) - sim.R.r) * Math.min(1, dt * (simPunch ? 14 : 8));
   trackingTick(ms);
   if (state !== 'menu') flow(dt);
+  locomotion(dt);
 
   const k = 1 - Math.exp(-dt * 30);
   for (const h of Object.values(HANDS)) {
@@ -397,7 +468,7 @@ function loop(ms) {
   if (settings.dev && t - devT > 0.1) { devT = t; devText(); }
 }
 function devText() {
-  const B = body.st, f2 = n => (n ?? 0).toFixed(2), f0 = n => Math.round(n ?? 0);
+  const t = now(), B = body.st, f2 = n => (n ?? 0).toFixed(2), f0 = n => Math.round(n ?? 0);
   const line = id => {
     const h = HANDS[id], s = SIM ? sim[id] : body.hands[id];
     return `${id}: ${h.tracked ? (SIM ? 'sim' : s.mode + (s.fromHand ? '+hand' : '')) : 'LOST'} ${h.shape.padEnd(5)} curl ${h.curls.map(c => Math.round(c * 9)).join('')}\n` +
@@ -408,11 +479,13 @@ function devText() {
   $('devtxt').textContent =
     `render ${rfps} fps · tracking ${trackFps} fps · ${SIM ? 'SIM input' : 'camera'}\nstate ${state}${state === 'paused' ? ' (' + pauseReason + ')' : ''}\n` +
     (SIM ? '' : `body ${B.present ? 'yes' : 'NO'} · ${B.framing.msg}\nhand model ${tracker?.slow ? 'every other frame (slow machine)' : 'every frame'} · ${Math.round(tracker?.ms || 0)} ms\nhead yaw ${f0(B.yawC)}° pitch ${f0(B.pitchC)}° · sw ${f2(B.sw)}${body.calib ? '' : ' · NOT CALIBRATED'}\n`) +
+    (SIM ? '' : `aim correction ${aimDeg}° · march ${body.march?.knees ? `knees L ${f2(body.march.lift.L)} R ${f2(body.march.lift.R)} steps ${body.march.steps}` : 'KNEES NOT IN VIEW'}\n`) +
+    `walk ${walkSpeed.toFixed(1)} u/s${t - blockedT < 1 ? ' BLOCKED' : ''} · heading ${Math.round(THREE.MathUtils.radToDeg(heading))}° · turn ${settings.turns ? (turnArmed ? 'armed' : 'center head to re-arm') : 'off'}\n` +
     `${line('L')}\n${line('R')}\nthresholds rattle ${TUNE.RATTLE} break ${TUNE.BREAK} heavy ${TUNE.HEAVY}\n` +
     `last hit ${lastAction ? `${lastAction.hand} ${lastAction.kind} p${lastAction.power} @${lastAction.speed}` : '—'}\ntower ${alive}/${city.tower.chunks.length} sections · collapses ${city.tower.collapsed}`;
 }
 syncTools();
 setState('menu');
 requestAnimationFrame(loop);
-window.__kaiju = { renderer, hitLog, sim, HANDS, city, TUNE, get state() { return state; }, get score() { return score; }, setState, startDevice, scripted: false, clearGestures,
+window.__kaiju = { renderer, hitLog, sim, HANDS, city, TUNE, get state() { return state; }, get score() { return score; }, setState, startDevice, scripted: false, clearGestures, rig, get heading() { return heading; },
   feedFrame(frame) { body.update(frame); for (const id of ['L', 'R']) applyInput(id, body.hands[id], frame.t / 1000); }, body };
