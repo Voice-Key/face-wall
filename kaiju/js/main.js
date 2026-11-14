@@ -1,0 +1,401 @@
+import * as THREE from 'three';
+import { Tracker, Body } from './tracking.js';
+import { Arms } from './arms.js';
+import { City } from './city.js';
+import { FX, Sound } from './fx.js';
+
+const $ = id => document.getElementById(id);
+const V = THREE.Vector3;
+const QS = new URLSearchParams(location.search), SIM = QS.has('sim'), LOWFX = QS.has('lowfx');
+
+// ---- control thresholds (see NOTES.md) ----
+export const TUNE = {
+  RATTLE: 18,      // fist speed (units/s) that touches a wall without breaking it
+  BREAK: 50,       // speed that breaks a section
+  HEAVY: 115,      // speed for a heavy hit (bigger radius, camera jolt)
+  SMASH_MIN: 35,   // downward speed that counts as a smash
+  FIST_R: 4.2,     // fist collision radius
+  REACH_GRAB: 5.5, // how close an open hand must be to grab
+  PULL_BACK: 0.18, // reach drop that re-arms a punch on the same contact
+  STILL_SPEED: 10, STILL_T: 0.15, // or: hold still this long to re-arm for a different target
+  LOST_PAUSE: 0.6  // seconds without the body before the round pauses
+};
+
+const settings = { reducedShake: false, dev: false };
+try { Object.assign(settings, JSON.parse(localStorage.getItem('kaiju.settings') || '{}')); } catch (e) {}
+const save = () => { try { localStorage.setItem('kaiju.settings', JSON.stringify(settings)); } catch (e) {} };
+
+// ---- renderer / scene ----
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(LOWFX ? 0.5 : Math.min(devicePixelRatio || 1, 1.75));
+renderer.shadowMap.enabled = !LOWFX; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+$('stage').appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const rig = new THREE.Object3D(); rig.position.set(0, 30, 0); rig.rotation.set(-0.28, 0, 0, 'YXZ');
+scene.add(rig);
+const camera = new THREE.PerspectiveCamera(66, 1, 0.5, 900); rig.add(camera);
+const fx = new FX(scene), sound = new Sound();
+const city = new City(scene, fx, sound, onScore);
+city.camPos = rig.position; city.jolt = jolt;
+const arms = new Arms(camera);
+rig.updateMatrixWorld(true);
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h;
+  camera.fov = w / h < 1.2 ? 78 : 66; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+// ---- hands (game side) ----
+function mkHand(id, side) {
+  return {
+    id, side, tracked: false, xr: side * 0.6, yr: -2.4, r: 0.1, shape: 'open', curls: [0.2, 0.2, 0.2, 0.2, 0.2], roll: 0,
+    target: new V(), render: new V(side * 14, -40, -10), world: new V(), prevWorld: new V(), vel: new V(), speed: 0, peak: 0,
+    lastT: 0, armed: false, armedBy: 'pull', hitR: 0, lastHitPt: null, stillT: 0, suppressUntil: 0,
+    grab: null, hl: null, lastOpenT: -9, openNear: null, openT: 0, velHist: []
+  };
+}
+const HANDS = { L: mkHand('L', -1), R: mkHand('R', 1) };
+function computeTarget(h) {
+  const px = h.xr * 15, py = -2 + h.yr * 13;
+  const dir = new V(px, py, -14).normalize();
+  h.target.copy(dir).multiplyScalar(18 + h.r * 35);
+}
+for (const h of Object.values(HANDS)) { computeTarget(h); h.render.copy(h.target); }
+
+let state = 'menu', stateT = 0, holdT = 0, needDown = false, lostT = 0, pauseReason = '', score = 0, lastCount = 0;
+const now = () => performance.now() / 1000;
+
+function applyInput(id, inp, t) {
+  const h = HANDS[id];
+  if (inp && inp.tracked) {
+    h.tracked = true; h.xr = inp.xr; h.yr = inp.yr; h.r = inp.r; h.shape = inp.shape; h.curls = inp.curls.slice(); h.roll = inp.roll || 0;
+  } else {
+    if (h.tracked) h.tracked = false;
+    h.xr += (h.side * 0.6 - h.xr) * 0.12; h.yr += (-2.4 - h.yr) * 0.1; h.r += (0.1 - h.r) * 0.12;
+    h.curls = h.curls.map(c => c + (0.25 - c) * 0.1);
+    h.armed = false; h.suppressUntil = t + 0.25;
+  }
+  computeTarget(h);
+  h.world.copy(h.target); rig.localToWorld(h.world);
+  const dt = t - h.lastT;
+  if (dt > 0 && dt < 0.25) h.vel.copy(h.world).sub(h.prevWorld).divideScalar(dt); else h.vel.set(0, 0, 0);
+  h.speed = h.vel.length(); h.peak = Math.max(h.speed, h.peak * 0.96);
+  h.velHist.push(h.vel.clone()); if (h.velHist.length > 5) h.velHist.shift();
+  if (dt > 0 && dt < 0.25) gestures(h, t, dt);
+  h.prevWorld.copy(h.world); h.lastT = t;
+}
+
+function gestures(h, t, dt) {
+  if (state !== 'play') return;
+  const other = HANDS[h.id === 'L' ? 'R' : 'L'];
+  if (h.grab) {
+    if (h.shape === 'open' || h.shape === 'point') h.openT += dt; else h.openT = 0;
+    if (h.openT > 0.08 || !h.tracked) release(h);
+    return;
+  }
+  // grab: open hand near a prop, then close it
+  const near = h.tracked ? city.nearestProp(h.world, TUNE.REACH_GRAB, other.grab) : null;
+  if (h.shape === 'open' || h.shape === 'other') { h.lastOpenT = t; h.openNear = near; }
+  const hl = h.tracked && h.shape !== 'fist' ? near : null;
+  if (hl !== h.hl) { h.hl?.highlight(false); hl?.highlight(true); h.hl = hl; }
+  if (h.shape === 'fist' && h.openNear && h.openNear.state !== 'held' && t - h.lastOpenT < 0.35 && h.speed < 60 &&
+      h.openNear.pos.distanceTo(h.world) - h.openNear.radius < TUNE.REACH_GRAB + 1) { grab(h, h.openNear); return; }
+
+  // attacks
+  if (!h.tracked || t < h.suppressUntil) { h.armed = false; return; }
+  if (!h.armed) {
+    h.stillT = h.speed < TUNE.STILL_SPEED ? h.stillT + dt : 0;
+    if (h.r < h.hitR - TUNE.PULL_BACK || h.r < 0.28) { h.armed = true; h.armedBy = 'pull'; }
+    else if (h.stillT > TUNE.STILL_T) { h.armed = true; h.armedBy = 'still'; }
+  }
+  if (!h.armed || h.speed < TUNE.RATTLE) return;
+  // smash = the hand itself swinging downward (not just reaching forward along a downward aim)
+  const aim = h.target.clone().normalize().transformDirection(rig.matrixWorld);
+  const tang = h.vel.clone().addScaledVector(aim, -h.vel.dot(aim));
+  const down = -tang.y;
+  const smash = down > TUNE.SMASH_MIN && down > 0.6 * h.speed && h.shape !== 'point';
+  const punch = h.shape === 'fist';
+  if (!smash && !punch) return;
+  // pulling a fist back out of a wall never counts: the swing must go outward or sideways
+  const radial = h.vel.dot(aim);
+  if (!smash && radial < -0.35 * h.speed) return;
+  const hit = city.sweep(h.prevWorld, h.world, TUNE.FIST_R);
+  if (!hit) return;
+  if (h.armedBy === 'still' && h.lastHitPt && hit.point.distanceTo(h.lastHitPt) < 6) return; // same contact needs a pullback
+  const s = smash ? Math.max(down, h.speed * 0.8) : h.speed;
+  const power = s > TUNE.HEAVY ? 2 : s > TUNE.BREAK ? 1 : 0;
+  city.hit(hit, power, h.vel.clone().normalize(), smash ? 'smash' : 'punch', h.vel, `${h.id}${Math.round(t * 1000)}`);
+  if (power === 2) jolt(1.0); else if (power === 1) jolt(0.45);
+  h.armed = false; h.hitR = h.r; h.lastHitPt = hit.point.clone(); h.stillT = 0;
+  lastAction = { hand: h.id, kind: smash ? 'smash' : 'punch', power, speed: Math.round(s), r: +h.r.toFixed(2), by: h.armedBy };
+  hitLog.push(lastAction); if (hitLog.length > 50) hitLog.shift();
+}
+let lastAction = null; const hitLog = [];
+
+function grab(h, p) {
+  p.state = 'held'; p.heldBy = h.id; h.grab = p; h.openT = 0; p.highlight(false); h.hl = null; sound.grab();
+}
+function release(h, gentle) {
+  const p = h.grab; if (!p) return;
+  const v = new V(); h.velHist.forEach(x => v.add(x)); v.divideScalar(Math.max(1, h.velHist.length));
+  const thrown = !gentle && v.length() > 25;
+  p.launch(thrown ? v.multiplyScalar(1.1) : v.multiplyScalar(0.25), `throw${Math.round(now() * 1000)}`);
+  p.heldBy = null; h.grab = null; h.openT = 0;
+  if (thrown) sound.whoosh(city.pan(p.pos));
+}
+function clearGestures() {
+  const t = now();
+  for (const h of Object.values(HANDS)) {
+    if (h.grab) release(h, true);
+    h.armed = false; h.stillT = 0; h.suppressUntil = t + 0.35; h.openT = 0; h.lastOpenT = -9; h.openNear = null;
+    h.hl?.highlight(false); h.hl = null; h.prevWorld.copy(h.world); h.velHist = []; h.peak = 0;
+  }
+}
+
+// ---- score, popups, shake ----
+let shake = 0;
+function jolt(a) { shake = Math.max(shake, a * (settings.reducedShake ? 0.25 : 1)); }
+const pops = [];
+function onScore(points, pos, label) {
+  score += points; const s = $('score'); s.textContent = score.toLocaleString();
+  s.classList.add('bump'); setTimeout(() => s.classList.remove('bump'), 120);
+  const el = document.createElement('div'); el.className = 'pop';
+  el.innerHTML = `+${points}<small>${label || ''}</small>`; $('pops').appendChild(el);
+  pops.push({ el, pos: pos.clone(), t0: now() });
+}
+
+// ---- tracking sources ----
+const video = $('vid');
+let tracker = null, body = new Body(), lastVideoT = -1, trackFrames = 0, trackFps = 0, fpsT = now();
+const sim = { // mouse/keyboard stand-in (add ?sim to the URL) and test hook
+  L: { tracked: true, xr: -0.7, yr: 0.4, r: 0.15, shape: 'open', curls: [0, 0, 0, 0, 0], roll: 0 },
+  R: { tracked: true, xr: 0.5, yr: 0.3, r: 0.15, shape: 'fist', curls: [1, 1, 1, 1, 1], roll: 0 },
+  present: true, bothUp: false
+};
+let lastSimT = 0;
+function trackingTick(ms) {
+  if (SIM) {
+    if (ms - lastSimT >= 33) { lastSimT = ms; for (const id of ['L', 'R']) applyInput(id, sim[id], ms / 1000); trackFrames++; }
+    return;
+  }
+  if (!tracker || video.readyState < 2 || video.currentTime === lastVideoT) return;
+  lastVideoT = video.currentTime;
+  let frame; try { frame = tracker.detect(video, ms); } catch (e) { console.warn(e); return; }
+  body.update(frame); trackFrames++;
+  for (const id of ['L', 'R']) applyInput(id, body.hands[id], ms / 1000);
+  if (settings.dev) drawPreview($('devcv'));
+  if (!$('setup').classList.contains('hide')) drawPreview($('prev'));
+}
+
+const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [7, 0], [0, 8]];
+const HB = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10], [10, 11], [11, 12], [9, 13], [13, 14], [14, 15], [15, 16], [13, 17], [0, 17], [17, 18], [18, 19], [19, 20]];
+function drawPreview(cv) {
+  const g = cv.getContext('2d'), W = cv.width, H = cv.height;
+  g.save(); g.translate(W, 0); g.scale(-1, 1);
+  if (video.videoWidth) g.drawImage(video, 0, 0, W, H); else { g.fillStyle = '#111'; g.fillRect(0, 0, W, H); }
+  g.restore();
+  const ok = body.st.framing.ok;
+  g.setLineDash([8, 6]); g.strokeStyle = ok ? '#4dff8f' : 'rgba(255,255,255,.6)'; g.lineWidth = 2;
+  g.strokeRect(W * 0.2, H * 0.08, W * 0.6, H * 0.88); g.setLineDash([]);
+  const f = body.raw; if (!f) return;
+  if (f.pose) {
+    const lm = f.pose.lm; g.strokeStyle = '#ffd23f'; g.lineWidth = 3;
+    for (const [a, b] of BONES) { if (lm[a].v < .4 || lm[b].v < .4) continue; g.beginPath(); g.moveTo(lm[a].x * W, lm[a].y * H); g.lineTo(lm[b].x * W, lm[b].y * H); g.stroke(); }
+  }
+  for (const id of ['L', 'R']) {
+    const s = body.hands[id]; if (!s.tracked) continue;
+    const cx = body.st.sc.x + s.xr * body.st.sw, cy = body.st.sc.y - s.yr * body.st.sw;
+    g.fillStyle = id === 'L' ? '#ff7a3d' : '#3dd5ff'; g.beginPath(); g.arc(cx * W, cy * H, 9, 0, 7); g.fill();
+    g.font = 'bold 13px Rubik'; g.fillText(`${id} ${s.shape}`, cx * W + 12, cy * H + 4);
+  }
+  g.strokeStyle = '#fff'; g.lineWidth = 1.5;
+  for (const h of f.hands) for (const [a, b] of HB) { g.beginPath(); g.moveTo(h.lm[a].x * W, h.lm[a].y * H); g.lineTo(h.lm[b].x * W, h.lm[b].y * H); g.stroke(); }
+}
+
+// ---- setup flow / lobby states ----
+const ui = {
+  setup(on) { $('setup').classList.toggle('hide', !on); },
+  instr(big, small = '') { $('instr').textContent = big; $('sub').textContent = small; },
+  sbar(p) { $('sRing').firstElementChild.style.width = `${Math.max(0, Math.min(1, p)) * 100}%`; },
+  prompt(big, small = '', p = null) {
+    $('prompt').classList.toggle('hide', big == null);
+    if (big == null) return;
+    $('pBig').textContent = big; $('pSmall').textContent = small;
+    $('pRing').classList.toggle('hide', p == null); if (p != null) $('pRing').firstElementChild.style.width = `${Math.max(0, Math.min(1, p)) * 100}%`;
+  }
+};
+function setState(s, info) {
+  state = s; stateT = now(); holdT = 0;
+  const setupStates = ['perm', 'loading', 'framing', 'calibRelax', 'calibRaise'];
+  ui.setup(setupStates.includes(s)); ui.sbar(0);
+  if (!['ready', 'countdown', 'paused'].includes(s)) ui.prompt(null);
+  $('menu').classList.toggle('hide', s !== 'menu');
+  $('crosshair').classList.toggle('hide', s !== 'play');
+  $('tools').classList.toggle('hide', s === 'menu'); $('score').classList.toggle('hide', s === 'menu');
+  if (s === 'perm') ui.instr('Allow camera access', 'Your browser will ask to use the camera. Video stays on this device.');
+  if (s === 'paused') pauseReason = info || 'Tracking lost';
+  syncTools();
+}
+const bothUp = () => SIM ? sim.bothUp : body.handsRaised(0.55);
+
+function flow(dt) {
+  const B = SIM ? { present: sim.present, framing: { ok: sim.present, msg: '' } } : body.st;
+  const t = now();
+  switch (state) {
+    case 'framing':
+      ui.instr(B.framing.msg, 'Stand where you’ll play. We need your head, shoulders and both hands in view.');
+      if (B.framing.ok) { holdT += dt; if (holdT > 1.0) setState('calibRelax'); } else holdT = 0;
+      ui.sbar(holdT / 1.0); break;
+    case 'calibRelax':
+      if (!B.framing.ok) { ui.instr(B.framing.msg, 'Step 1 of 2'); holdT = 0; ui.sbar(0); break; }
+      ui.instr('Face the screen, arms relaxed', 'Step 1 of 2 · Let your hands hang at your sides and look at the screen you’ll play on.');
+      if (body.armsRelaxed()) { holdT += dt; if (holdT > 1.2) { body.captureRelax(); sound.beep(880, 0.08); setState('calibRaise'); } } else holdT = 0;
+      ui.sbar(holdT / 1.2); break;
+    case 'calibRaise': {
+      const L = body.hands.L, R = body.hands.R, both = L.tracked && L.fromHand && R.tracked && R.fromHand;
+      ui.instr(both ? 'Raise both hands comfortably' : 'Bring both hands into view', 'Step 2 of 2 · Hands about head height, palms toward the screen. Hold still.');
+      if (body.handsRaised(0.35)) { holdT += dt; if (holdT > 1.2) { body.captureRaise(); sound.beep(1100, 0.1); needDown = true; setState('ready'); } } else holdT = 0;
+      ui.sbar(holdT / 1.2); break;
+    }
+    case 'ready':
+      if (needDown) { ui.prompt('Lower your hands', 'then raise both hands to start'); if (!(SIM ? sim.bothUp : body.handsRaised(0.2))) needDown = false; }
+      else {
+        if (bothUp()) holdT += dt; else holdT = 0;
+        ui.prompt('Raise both hands to start', holdT > 0 ? 'Hold…' : 'Your arms are the kaiju’s arms. Punch the glass tower!', holdT / 0.9);
+        if (holdT > 0.9) { countdownNote = 'Get ready'; startCountdown(); }
+      }
+      break;
+    case 'countdown': {
+      const left = 3 - (t - stateT), n = Math.ceil(left);
+      if (n !== lastCount && n > 0) { lastCount = n; sound.beep(n === 1 ? 990 : 660, 0.12); }
+      ui.prompt(String(Math.max(1, n)), countdownNote);
+      if (left <= 0) { clearGestures(); ui.prompt(null); setState('play'); sound.beep(1320, 0.25); }
+      break;
+    }
+    case 'play':
+      if (!B.present) { lostT += dt; if (lostT > TUNE.LOST_PAUSE) { setState('paused', 'Can’t see you — step back in front of the camera'); } } else lostT = 0;
+      break;
+    case 'paused':
+      if (B.present && B.framing.ok) holdT += dt; else holdT = 0;
+      ui.prompt('Paused', holdT > 0 ? 'Hold still…' : pauseReason, holdT / 1.0);
+      if (holdT > 1.0) { countdownNote = 'Resuming'; startCountdown(); }
+      break;
+  }
+}
+let countdownNote = 'Get ready';
+function startCountdown() { lastCount = 0; clearGestures(); setState('countdown'); }
+
+async function startDevice() {
+  sound.start();
+  if (SIM) { setState('ready'); needDown = false; return; }
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) return showErr('Camera unavailable', 'Open this page over https:// in Chrome, Edge or Safari.');
+  setState('perm');
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }, audio: false }); }
+  catch (e) {
+    return showErr('Camera blocked', e.name === 'NotAllowedError'
+      ? 'Camera permission was denied. Click the camera icon in the address bar, allow the camera for this site, then try again.'
+      : e.name === 'NotFoundError' ? 'No camera was found on this device.' : `The camera couldn’t start (${e.message}). Close other apps using it and try again.`);
+  }
+  video.srcObject = stream; await video.play().catch(() => {});
+  setState('loading'); ui.instr('Loading trackers…', 'First load takes a few seconds.');
+  try { tracker = new Tracker(); await tracker.init(m => ui.instr(m, 'First load takes a few seconds.')); }
+  catch (e) { return showErr('Tracker failed to load', `Check your internet connection and reload. (${e.message})`); }
+  setState('framing');
+}
+function showErr(t, p) { $('errT').textContent = t; $('errP').textContent = p; $('err').classList.remove('hide'); setState('menu'); }
+$('errB').onclick = () => { $('err').classList.add('hide'); startDevice(); };
+
+// ---- buttons / keys ----
+$('mDevice').onclick = startDevice;
+$('oShake').checked = settings.reducedShake; $('oDev').checked = settings.dev;
+$('oShake').onchange = e => { settings.reducedShake = e.target.checked; save(); syncTools(); };
+$('oDev').onchange = e => { settings.dev = e.target.checked; save(); syncTools(); };
+$('bShake').onclick = () => { settings.reducedShake = !settings.reducedShake; save(); syncTools(); };
+$('bDev').onclick = () => { settings.dev = !settings.dev; save(); syncTools(); };
+$('bReset').onclick = resetCity;
+$('bRecal').onclick = recalibrate;
+$('bFull').onclick = () => { const d = document; (d.fullscreenElement ? d.exitFullscreen() : d.documentElement.requestFullscreen?.())?.catch?.(() => {}); };
+function syncTools() {
+  $('bShake').textContent = settings.reducedShake ? 'Shake: reduced' : 'Shake: full';
+  $('bDev').textContent = settings.dev ? 'Dev view: on' : 'Dev view';
+  $('dev').classList.toggle('hide', !settings.dev || state === 'menu');
+  $('oShake').checked = settings.reducedShake; $('oDev').checked = settings.dev;
+}
+function resetCity() { for (const h of Object.values(HANDS)) if (h.grab) release(h, true); city.reset(); score = 0; $('score').textContent = '0'; pops.forEach(p => p.el.remove()); pops.length = 0; }
+function recalibrate() { if (state === 'menu') return; clearGestures(); if (SIM) { setState('ready'); return; } body.calib = null; body.resetFilters(); setState('framing'); }
+addEventListener('keydown', e => {
+  if (e.repeat) return;
+  const k = e.key.toLowerCase();
+  if (k === 'd') { settings.dev = !settings.dev; save(); syncTools(); }
+  if (k === 'b') resetCity();
+  if (k === 'c') recalibrate();
+  if (SIM) {
+    if (k === ' ') sim.bothUp = true;
+    if (k === 'f') { const R = sim.R; R.shape = R.shape === 'fist' ? 'open' : 'fist'; R.curls = R.shape === 'fist' ? [1, 1, 1, 1, 1] : [0, 0, 0, 0, 0]; }
+    if (k === 'g') { const L = sim.L; L.shape = L.shape === 'fist' ? 'open' : 'fist'; L.curls = L.shape === 'fist' ? [1, 1, 1, 1, 1] : [0, 0, 0, 0, 0]; }
+    if (k === 'p') sim.present = !sim.present;
+  }
+});
+addEventListener('keyup', e => { if (SIM && e.key === ' ') sim.bothUp = false; });
+if (SIM) {
+  addEventListener('mousemove', e => { sim.R.xr = (e.clientX / innerWidth - 0.5) * 3.2; sim.R.yr = (0.5 - e.clientY / innerHeight) * 3.4 + 0.2; });
+  addEventListener('mousedown', e => { if (e.target.closest('button')) return; simPunch = true; });
+  addEventListener('mouseup', () => { simPunch = false; });
+}
+let simPunch = false;
+
+// ---- main loop ----
+let lastMs = performance.now(), frames = 0, rfps = 0, devT = 0;
+function loop(ms) {
+  requestAnimationFrame(loop);
+  const dt = Math.min(0.05, (ms - lastMs) / 1000); lastMs = ms;
+  if (SIM && !window.__kaiju.scripted) sim.R.r += ((simPunch ? 0.98 : 0.15) - sim.R.r) * Math.min(1, dt * (simPunch ? 14 : 8));
+  trackingTick(ms);
+  if (state !== 'menu') flow(dt);
+
+  const k = 1 - Math.exp(-dt * 30);
+  for (const h of Object.values(HANDS)) h.render.lerp(h.target, k);
+  arms.update(HANDS, dt);
+  for (const h of Object.values(HANDS)) if (h.grab) {
+    const p = h.grab, w = h.render.clone().addScaledVector(h.render.clone().normalize(), 3).add(new V(0, -2.2, 0)); rig.localToWorld(w);
+    p.pos.lerp(w, 0.6); p.group.rotation.y += (h.side * 0.4 - p.group.rotation.y) * 0.1;
+  }
+  city.update(dt); fx.update(dt);
+  camera.position.set((Math.random() - .5) * shake, (Math.random() - .5) * shake, 0); shake *= Math.exp(-dt * 16); if (shake < 0.01) shake = 0;
+
+  const t = now();
+  for (let i = pops.length - 1; i >= 0; i--) {
+    const p = pops[i], age = t - p.t0;
+    if (age > 1.3) { p.el.remove(); pops.splice(i, 1); continue; }
+    const v = p.pos.clone().add(new V(0, age * 6, 0)).project(camera);
+    p.el.style.left = `${(v.x * 0.5 + 0.5) * innerWidth}px`; p.el.style.top = `${(-v.y * 0.5 + 0.5) * innerHeight}px`;
+    p.el.style.opacity = age < 1 ? 1 : 1 - (age - 1) / 0.3; p.el.style.display = v.z < 1 ? '' : 'none';
+  }
+  renderer.render(scene, camera);
+
+  frames++;
+  if (t - fpsT >= 1) { rfps = frames; trackFps = trackFrames; frames = trackFrames = 0; fpsT = t; }
+  if (settings.dev && t - devT > 0.1) { devT = t; devText(); }
+}
+function devText() {
+  const B = body.st, f2 = n => (n ?? 0).toFixed(2), f0 = n => Math.round(n ?? 0);
+  const line = id => {
+    const h = HANDS[id], s = SIM ? sim[id] : body.hands[id];
+    return `${id}: ${h.tracked ? (SIM || s.fromHand ? 'hand' : 'pose') : 'LOST'} ${h.shape.padEnd(5)} curl ${h.curls.map(c => Math.round(c * 9)).join('')}\n` +
+      `   reach ${f2(h.r)} (size ${f2(s.sizeCue)} z ${f2(s.zCue)}) xy ${f2(h.xr)},${f2(h.yr)}\n` +
+      `   speed ${f0(h.speed)} peak ${f0(h.peak)} ${h.armed ? 'ARMED(' + h.armedBy + ')' : 'not armed'}${h.grab ? ' HOLDING ' + h.grab.kind : h.hl ? ' can grab ' + h.hl.kind : ''}`;
+  };
+  const alive = city.tower.chunks.filter(c => c.alive && c.attached).length;
+  $('devtxt').textContent =
+    `render ${rfps} fps · tracking ${trackFps} fps · ${SIM ? 'SIM input' : 'camera'}\nstate ${state}${state === 'paused' ? ' (' + pauseReason + ')' : ''}\n` +
+    (SIM ? '' : `body ${B.present ? 'yes' : 'NO'} · ${B.framing.msg}\nhead yaw ${f0(B.yawC)}° pitch ${f0(B.pitchC)}° · sw ${f2(B.sw)}${body.calib ? '' : ' · NOT CALIBRATED'}\n`) +
+    `${line('L')}\n${line('R')}\nthresholds rattle ${TUNE.RATTLE} break ${TUNE.BREAK} heavy ${TUNE.HEAVY}\n` +
+    `last hit ${lastAction ? `${lastAction.hand} ${lastAction.kind} p${lastAction.power} @${lastAction.speed}` : '—'}\ntower ${alive}/${city.tower.chunks.length} sections · collapses ${city.tower.collapsed}`;
+}
+syncTools();
+setState('menu');
+requestAnimationFrame(loop);
+window.__kaiju = { renderer, hitLog, sim, HANDS, city, TUNE, get state() { return state; }, get score() { return score; }, setState, startDevice, scripted: false, clearGestures };

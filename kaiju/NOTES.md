@@ -1,0 +1,57 @@
+# Kaiju City — project notes
+
+Live build: https://voice-key.github.io/face-wall/kaiju/
+Options: add `?lowfx` (no shadows, half resolution) for weak laptops, `?sim` for mouse/keyboard input without a camera.
+
+## Status
+- Milestone 1 (laptop webcam, setup, calibration, live arms, dev view): built. **Not yet verified with a real person on camera.**
+- Milestone 2 (one punchable building, smash, grab/throw): built and tested with simulated input.
+- Milestones 3–6: not started.
+
+## How tracking works
+- MediaPipe Pose (lite) and Hand Landmarker run in the browser on the camera device. Video frames never leave the device.
+- Everything is mirrored so the player's left hand drives the kaiju's left hand (screen left).
+- Hands are matched to the pose's left/right wrists, never to MediaPipe's handedness label.
+- Hand position is measured in shoulder widths from the shoulder centre. Reach (depth) blends apparent palm size (65%) with pose-world wrist depth (35%).
+- If the hand model drops a fast fist, the pose wrist keeps the arm moving for up to 0.7 s with the last hand shape. After that the arm settles to neutral and attacks from it are suppressed. The other hand keeps working.
+- Smoothing: One Euro filter (position min cutoff 1.0 Hz, beta 0.6; reach min cutoff 0.9 Hz, beta 0.9).
+
+## Calibration
+1. Framing: shoulder width 0.13–0.40 of the frame, centred within 0.32–0.68, nose below 17% from the top. One instruction at a time.
+2. Arms relaxed for 1.2 s: shoulder width, arm length, neutral head yaw and pitch.
+3. Hands raised comfortably for 1.2 s: palm size and wrist depth become "reach = low".
+4. Raise both hands (above shoulders by 0.55 shoulder widths) and hold 0.9 s to start a 3 s countdown. Hands must come down first after calibration.
+
+## Control thresholds (js/main.js `TUNE`)
+| Control | Value |
+|---|---|
+| Rattle (touch, no damage, cracks glass) | fist speed > 18 units/s |
+| Break a section | > 50 units/s |
+| Heavy hit (bigger radius, camera jolt) | > 115 units/s |
+| Smash | downward swing (perpendicular to aim) > 35 units/s and > 60% of speed |
+| Fist radius | 4.2 units |
+| Grab reach | open hand within 5.5 units of a prop, then close within 0.35 s |
+| Release | open for 80 ms. Faster than 25 units/s throws, otherwise drops |
+| Re-arm on the same contact | pull reach back by 0.18, or drop below reach 0.28 |
+| Re-arm for a different target | hold still (< 10 units/s) for 0.15 s |
+| Pulling a fist back out of a wall | never counts (radial speed < −35% of speed is ignored) |
+| Pause | body missing for 0.6 s. Resume after 1 s back in frame, then a 3 s countdown with gesture state cleared |
+
+Hand mapping: screen point `(xr·15, −2 + yr·13)` at depth 14, distance from the eye `18 + reach·35` (max ~53). The kaiju eye is 30 units up, pitched 16° down.
+
+## Building rules
+- The tower is 7 levels × 5 × 3 sections. Outer glass sections take 1 hit, the lobby and interior take 2.
+- Floors above a level fall when that level is under 50% intact, or when a whole edge line (front, back or a side) is gone. They tip toward the missing side, pivoting on the footprint edge.
+- Scores: section (level ≥ 40% destroyed) 400, collapse 1000, vehicle 250, prop 100. Each is awarded once.
+
+## Tests actually run
+- Synthetic-landmark unit test (`node`), all pass: framing messages, relaxed and raised detection, mirroring (player's left = screen left), open and fist classification, asymmetric hands, reach growth on a punch, pose-wrist fallback, per-hand loss.
+- Headless browser with simulated input (software GL, about 8 fps):
+  - A slow push breaks nothing, and wiggling a fist against a wall gains 0 points.
+  - Pulling back out of a wall used to score. It was fixed and retested.
+  - Repeated corner punches collapse the tower toward the damaged side.
+  - Falling sections wreck props.
+  - Grabbing the car highlights it, holds it and throws it. Smashing the water tank works.
+  - Losing tracking pauses the round, and resuming clears gesture state.
+  - Reset restores everything.
+- **Still needed:** real-person webcam tests. Check left/right in the mirrored preview, slow reaches, fast punches, crossed arms, and fingers pointed at the camera. Tune the depth cue and the speed thresholds from the dev view.
