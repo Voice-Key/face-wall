@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Face Tracking Test</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bungee&family=Rubik:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: arcade test bench — playful but readable
+   IDEA: a wall with a hole cut in it; your face is the piece that must fit
+   PICTURE: the live mirrored camera with the hole outline drawn over it
+   COLOUR/TYPE: concrete-orange wall, ink black, hot-green "fit" accent; Bungee + Rubik
+   LAYOUT: title, camera stage, live readouts grid, controls */
+:root{--bg:#141210;--wall:#ff6a1a;--ink:#f6efe6;--dim:#a99e92;--fit:#3dff8a;--miss:#ff3d5a;--card:#211d19}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Rubik,system-ui,sans-serif;overflow-x:clip}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header{padding:16px 16px 8px;display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font:400 clamp(24px,7vw,40px)/1.05 Bungee,sans-serif;margin:0;color:var(--wall)}
+#fps{color:var(--dim);font-size:13px;white-space:nowrap}
+main{max-width:720px;margin:0 auto;padding:0 12px 24px}
+.stage{position:relative;width:100%;aspect-ratio:3/4;max-height:70vh;margin:0 auto;border-radius:18px;overflow:hidden;background:#000;
+  box-shadow:0 0 0 6px var(--wall),0 12px 40px #0008}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%}
+video{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px}
+.overlay{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;background:radial-gradient(circle at 50% 40%,#2a231d,#0d0b09)}
+.overlay p{margin:0 0 16px;color:var(--dim);max-width:30ch}
+.hole-ico{width:120px;height:150px;border-radius:50%;border:6px dashed var(--wall);margin:0 auto 18px}
+button{font:600 17px Rubik,sans-serif;min-height:48px;padding:0 22px;border-radius:14px;border:0;background:var(--wall);color:#1a0d04;cursor:pointer}
+button.ghost{background:var(--card);color:var(--ink);border:2px solid #3a332c}
+button:focus-visible{outline:3px solid var(--fit);outline-offset:2px}
+#score{position:absolute;top:12px;left:12px;font:400 22px Bungee,sans-serif;color:var(--ink);text-shadow:0 2px 6px #000;display:none}
+#msg{position:absolute;bottom:14px;left:0;right:0;text-align:center;font:400 20px Bungee,sans-serif;text-shadow:0 2px 8px #000;display:none}
+.controls{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0 6px}
+.controls button{flex:1 1 140px}
+h2{font:800 15px Rubik,sans-serif;color:var(--dim);margin:18px 0 8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.cell{background:var(--card);border-radius:12px;padding:10px 12px}
+.cell b{display:block;font-size:13px;color:var(--dim);font-weight:600}
+.cell span{font:800 22px Rubik,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bar{height:8px;background:#3a332c;border-radius:4px;margin-top:6px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--fit);transition:width .08s}
+.note{color:var(--dim);font-size:13px;margin-top:16px}
+@media (prefers-reduced-motion:reduce){.bar i{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Face Test</h1>
+  <span id="fps">not started</span>
+</header>
+<main>
+  <div class="stage" id="stage">
+    <canvas id="cv"></canvas>
+    <div id="score">0</div>
+    <div id="msg"></div>
+    <div class="overlay" id="ov">
+      <div>
+        <div class="hole-ico"></div>
+        <p id="ovText">Uses your front camera to track your head and face. The video stays on your phone.</p>
+        <button id="start">Start camera</button>
+      </div>
+    </div>
+  </div>
+  <video id="vid" playsinline muted autoplay></video>
+
+  <div class="controls">
+    <button class="ghost" id="recenter">Re-center</button>
+    <button class="ghost" id="toggleDots">Hide face mesh</button>
+    <button class="ghost" id="toggleGame">Fit test: on</button>
+  </div>
+
+  <h2>Head</h2>
+  <div class="grid">
+    <div class="cell"><b>Turn (left / right)</b><span id="yaw">–</span></div>
+    <div class="cell"><b>Nod (up / down)</b><span id="pitch">–</span></div>
+    <div class="cell"><b>Tilt</b><span id="roll">–</span></div>
+    <div class="cell"><b>Position (x, y)</b><span id="pos">–</span></div>
+    <div class="cell"><b>Closeness</b><span id="size">–</span></div>
+    <div class="cell"><b>Face found</b><span id="found">–</span></div>
+  </div>
+
+  <h2>Expressions</h2>
+  <div class="grid" id="expr"></div>
+
+  <p class="note">Fit test: move and tilt your head so the green face outline lines up with the orange hole, then hold still for a moment. That's the core move for the hole-in-the-wall game.</p>
+</main>
+
+<script type="module">
+{
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d'), vid = $('vid');
+const EXPR = [
+  ['eyeBlinkLeft','Blink left'],['eyeBlinkRight','Blink right'],['jawOpen','Mouth open'],
+  ['mouthSmileLeft','Smile'],['browInnerUp','Eyebrows up'],['cheekPuff','Puff cheeks']
+];
+$('expr').innerHTML = EXPR.map(([k,l]) => `<div class="cell"><b>${l}</b><span id="e_${k}">–</span><div class="bar"><i id="b_${k}"></i></div></div>`).join('');
+
+let landmarker = null, running = false, showDots = true, game = true;
+let base = null, calib = [], lastT = 0, frames = 0, fpsT = performance.now();
+let target = null, holdStart = 0, score = 0, msgUntil = 0;
+
+const say = t => { $('ovText').textContent = t; };
+
+async function loadModel(){
+  const V = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+  const files = await V.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  const opts = d => ({
+    baseOptions:{ modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task', delegate:d },
+    runningMode:'VIDEO', numFaces:1, outputFaceBlendshapes:true
+  });
+  try { return await V.FaceLandmarker.createFromOptions(files, opts('GPU')); }
+  catch(e){ return await V.FaceLandmarker.createFromOptions(files, opts('CPU')); }
+}
+
+$('start').onclick = async () => {
+  if (!window.isSecureContext){ say('This page needs to be opened over https:// for the camera to work.'); return; }
+  if (!navigator.mediaDevices?.getUserMedia){ say('This browser does not allow camera access here. Try Safari or Chrome directly (not inside another app).'); return; }
+  $('start').disabled = true; say('Asking for camera…');
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:'user', width:{ideal:640}, height:{ideal:480} }, audio:false });
+    vid.srcObject = stream; await vid.play();
+  } catch(e){ say('Camera blocked: ' + (e.name === 'NotAllowedError' ? 'permission was denied. Allow camera for this site in your browser settings, then reload.' : e.message)); $('start').disabled = false; return; }
+  say('Loading face tracker (first time takes a few seconds)…');
+  try { landmarker = await loadModel(); }
+  catch(e){ say('Could not load the face tracker: ' + e.message); $('start').disabled = false; return; }
+  $('ov').style.display = 'none'; $('score').style.display = game ? 'block' : 'none';
+  running = true; resize(); requestAnimationFrame(loop);
+};
+
+function resize(){
+  const r = cv.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2);
+  cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+}
+new ResizeObserver(resize).observe($('stage'));
+
+// cover-crop the camera frame into the canvas; returns a mapper for normalized landmarks (mirrored)
+function crop(){
+  const W = cv.width, H = cv.height, vw = vid.videoWidth, vh = vid.videoHeight;
+  const s = Math.max(W / vw, H / vh), dw = vw * s, dh = vh * s, ox = (W - dw) / 2, oy = (H - dh) / 2;
+  return { W, H, draw(){ ctx.save(); ctx.translate(W, 0); ctx.scale(-1, 1); ctx.drawImage(vid, ox, oy, dw, dh); ctx.restore(); },
+           map: p => ({ x: W - (ox + p.x * dw), y: oy + p.y * dh }) };
+}
+
+const deg = r => r * 180 / Math.PI;
+const fmt = (v, neg, pos) => Math.abs(v) < 3 ? 'center' : `${Math.round(Math.abs(v))}° ${v < 0 ? neg : pos}`;
+
+function measure(lm, m){
+  const P = i => m.map(lm[i]);
+  const eL = P(33), eR = P(263), nose = P(1), top = P(10), chin = P(152), cL = P(234), cR = P(454);
+  // on the mirrored picture, the eye drawn on the left side vs right side
+  const [a, b] = eL.x < eR.x ? [eL, eR] : [eR, eL];
+  const roll = deg(Math.atan2(b.y - a.y, b.x - a.x));
+  const [l, r] = cL.x < cR.x ? [cL, cR] : [cR, cL];
+  const yawRatio = (nose.x - l.x) / (r.x - l.x || 1);
+  const pitchRatio = (nose.y - top.y) / (chin.y - top.y || 1);
+  const w = Math.hypot(r.x - l.x, r.y - l.y), h = Math.hypot(chin.x - top.x, chin.y - top.y);
+  const cx = (top.x + chin.x) / 2, cy = (top.y + chin.y) / 2;
+  return { roll, yawRatio, pitchRatio, w, h, cx, cy };
+}
+
+function newTarget(m, f){
+  const W = m.W, H = m.H;
+  target = { x: W * (0.3 + Math.random() * 0.4), y: H * (0.32 + Math.random() * 0.36),
+             a: (Math.random() * 50 - 25), w: f.w * 1.15, h: f.h * 1.1 };
+  holdStart = 0;
+}
+
+function ellipse(x, y, w, h, a, color, width, dash){
+  ctx.save(); ctx.translate(x, y); ctx.rotate(a * Math.PI / 180);
+  ctx.setLineDash(dash || []); ctx.lineWidth = width; ctx.strokeStyle = color;
+  ctx.beginPath(); ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+}
+
+function loop(t){
+  if (!running) return;
+  requestAnimationFrame(loop);
+  if (vid.readyState < 2 || t === lastT) return;
+  lastT = t;
+  const m = crop(); m.draw();
+  const res = landmarker.detectForVideo(vid, performance.now());
+  const dpr = cv.width / cv.getBoundingClientRect().width;
+  frames++;
+  if (t - fpsT > 1000){ $('fps').textContent = `${Math.round(frames * 1000 / (t - fpsT))} fps`; frames = 0; fpsT = t; }
+
+  const lm = res.faceLandmarks?.[0];
+  $('found').textContent = lm ? 'yes' : 'no';
+  if (!lm){ holdStart = 0; if (target && game) ellipse(target.x, target.y, target.w, target.h, target.a, '#ff6a1a', 6 * dpr, [14 * dpr, 10 * dpr]); return; }
+
+  if (showDots){
+    ctx.fillStyle = 'rgba(61,255,138,.75)';
+    const r = 1.4 * dpr;
+    for (let i = 0; i < lm.length; i += 2){ const p = m.map(lm[i]); ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2); }
+  }
+
+  const f = measure(lm, m);
+  if (!base){ calib.push(f); if (calib.length >= 20){ base = { yaw: avg('yawRatio'), pitch: avg('pitchRatio') }; calib = []; } }
+  const yaw = base ? deg(Math.asin(Math.max(-1, Math.min(1, (f.yawRatio - base.yaw) * 2.2)))) : 0;
+  const pitch = base ? (base.pitch - f.pitchRatio) * 300 : 0;
+
+  $('yaw').textContent = base ? fmt(yaw, 'left', 'right') : 'calibrating';
+  $('pitch').textContent = base ? fmt(pitch, 'down', 'up') : 'calibrating';
+  $('roll').textContent = fmt(f.roll, 'left', 'right');
+  $('pos').textContent = `${Math.round(f.cx / m.W * 100)}, ${Math.round(f.cy / m.H * 100)}`;
+  $('size').textContent = `${Math.round(f.w / m.W * 100)}%`;
+
+  const bs = res.faceBlendshapes?.[0]?.categories || [];
+  const get = n => bs.find(c => c.categoryName === n)?.score ?? 0;
+  for (const [k] of EXPR){
+    const v = k === 'mouthSmileLeft' ? (get('mouthSmileLeft') + get('mouthSmileRight')) / 2 : get(k);
+    $('e_' + k).textContent = Math.round(v * 100) + '%';
+    $('b_' + k).style.width = Math.round(v * 100) + '%';
+  }
+
+  if (game){
+    if (!target) newTarget(m, f);
+    const dist = Math.hypot(f.cx - target.x, f.cy - target.y) / m.W;
+    const fits = dist < 0.07 && Math.abs(f.roll - target.a) < 9;
+    ellipse(target.x, target.y, target.w, target.h, target.a, fits ? '#3dff8a' : '#ff6a1a', 7 * dpr, fits ? [] : [14 * dpr, 10 * dpr]);
+    ellipse(f.cx, f.cy, f.w, f.h, f.roll, fits ? '#3dff8a' : '#f6efe6', 3 * dpr);
+    if (fits){
+      holdStart ||= t;
+      const p = Math.min(1, (t - holdStart) / 700);
+      ctx.save(); ctx.strokeStyle = '#3dff8a'; ctx.lineWidth = 10 * dpr; ctx.beginPath();
+      ctx.arc(target.x, target.y - target.h / 2 - 24 * dpr, 14 * dpr, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2); ctx.stroke(); ctx.restore();
+      if (p >= 1){ score++; $('score').textContent = score; flash('FIT!'); newTarget(m, f); }
+    } else holdStart = 0;
+  }
+  if (msgUntil && t > msgUntil){ $('msg').style.display = 'none'; msgUntil = 0; }
+}
+
+function avg(k){ return calib.reduce((s, c) => s + c[k], 0) / calib.length; }
+function flash(text){ const el = $('msg'); el.textContent = text; el.style.color = '#3dff8a'; el.style.display = 'block'; msgUntil = performance.now() + 800; }
+
+$('recenter').onclick = () => { base = null; calib = []; };
+$('toggleDots').onclick = e => { showDots = !showDots; e.target.textContent = showDots ? 'Hide face mesh' : 'Show face mesh'; };
+$('toggleGame').onclick = e => { game = !game; target = null; e.target.textContent = 'Fit test: ' + (game ? 'on' : 'off'); $('score').style.display = game && running ? 'block' : 'none'; };
+}
+</script>
+</body>
+</html>
