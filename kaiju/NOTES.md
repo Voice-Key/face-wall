@@ -8,7 +8,20 @@ Options: add `?lowfx` (no shadows, half resolution) for weak laptops, `?sim` for
 - Milestone 2 (one punchable building, smash, grab/throw): built and tested with simulated input.
 - Milestones 3–6: not started.
 
-## How tracking works
+## Update 2 — arms copy the real arm pose (after first real playtest: "arms don't go where mine go")
+- Old method: tracked only the hand's screen position and guessed depth from palm size, so arm movement felt jumpy and disconnected.
+- New method: each kaiju arm copies the player's own shoulder→elbow→wrist directions from the pose skeleton. Depth comes from foreshortening: a segment that looks shorter than its calibrated length is pointing at the camera, which maps to pointing into the city.
+- Fixed a real bug: x and y were measured in different units (video aspect ratio), so sideways motion was under-scaled and diagonals were distorted.
+- Segment lengths come from the relaxed-arms calibration. They can grow by at most 25% (slowly), and within 6% of full length a segment counts as flat to stop arms wobbling in and out.
+- Copied arm directions tilt up 9° (`AIM_UP_DEG`) so a straight punch at the screen lands near the crosshair.
+- Kaiju arm segments are 27 + 27 units with shoulders at (±14, −10, 4), so a boxing guard shows both clawed hands in the lower middle of the view.
+- If an elbow is out of frame, that arm is treated as straight from shoulder to wrist.
+- The hand model runs every other frame when tracking takes more than 38 ms. The arm skeleton still updates every frame.
+- Half-closed hands also count as punches. An open hand doesn't hit.
+- The toolbar moved to a compact top-right row so it no longer covers the punch area.
+- Tests: a synthetic pose unit test (14/14 pass) covering relaxed, T-pose, guard, punch at the camera, raised arm, mirroring, elbow hidden and no body. Rendered screenshots of each pose. The sim gameplay test still collapses, grabs and throws.
+
+## How tracking works (original version)
 - MediaPipe Pose (lite) and Hand Landmarker run in the browser on the camera device. Video frames never leave the device.
 - Everything is mirrored so the player's left hand drives the kaiju's left hand (screen left).
 - Hands are matched to the pose's left/right wrists, never to MediaPipe's handedness label.

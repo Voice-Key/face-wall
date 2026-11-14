@@ -49,7 +49,10 @@ button:focus-visible{outline:3px solid var(--sun);outline-offset:3px}
 #hud{position:fixed;inset:0;pointer-events:none;z-index:10}
 #score{position:absolute;top:14px;left:50%;transform:translateX(-50%);font:400 clamp(36px,5vw,64px)/1 Bungee,sans-serif;text-shadow:0 4px 0 #000,0 0 24px rgba(0,0,0,.5);transition:transform .12s}
 #score.bump{transform:translateX(-50%) scale(1.14)}
-#tools{position:absolute;bottom:14px;right:14px;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;max-width:50vw;pointer-events:auto;opacity:.8}
+#tools{position:absolute;top:12px;right:12px;display:flex;gap:6px;pointer-events:auto;opacity:.75}
+#tools button{font-size:13px;min-height:36px;padding:0 10px;border-radius:10px}
+#tools:hover{opacity:1}
+@media (max-width:900px){#tools{top:auto;bottom:10px}}
 .pop{position:absolute;transform:translate(-50%,-50%);font:400 30px Bungee,sans-serif;color:var(--sun);text-shadow:0 3px 0 #000;white-space:nowrap;text-align:center;line-height:1}
 .pop small{display:block;font:800 16px Rubik,sans-serif;color:#fff}
 #crosshair{position:absolute;left:50%;top:50%;width:10px;height:10px;margin:-5px;border-radius:50%;border:2px solid rgba(255,255,255,.45)}
@@ -71,10 +74,10 @@ button:focus-visible{outline:3px solid var(--sun);outline-offset:3px}
   <div id="crosshair"></div>
   <div id="pops"></div>
   <div id="tools">
-    <button class="ghost" id="bRecal">Recalibrate</button>
-    <button class="ghost" id="bReset">Reset building</button>
-    <button class="ghost" id="bShake">Shake: full</button>
-    <button class="ghost" id="bDev">Dev view</button>
+    <button class="ghost" id="bRecal" title="Recalibrate (C)">Recalibrate</button>
+    <button class="ghost" id="bReset" title="Reset building (B)">Reset</button>
+    <button class="ghost" id="bShake">Shake</button>
+    <button class="ghost" id="bDev" title="Developer view (D)">Dev</button>
     <button class="ghost" id="bFull">Full screen</button>
   </div>
 </div>
@@ -108,6 +111,6 @@ button:focus-visible{outline:3px solid var(--sun);outline-offset:3px}
 <div id="err" class="hide"><div><h2 id="errT">Camera blocked</h2><p id="errP"></p><button id="errB">Try again</button></div></div>
 
 <video id="vid" playsinline muted style="position:fixed;width:1px;height:1px;opacity:0;pointer-events:none"></video>
-<script type="module" src="js/main.js"></script>
+<script type="module" src="js/main.js?v=3"></script>
 </body>
 </html>

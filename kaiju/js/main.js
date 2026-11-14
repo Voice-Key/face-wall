@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { Tracker, Body } from './tracking.js';
-import { Arms } from './arms.js';
-import { City } from './city.js';
-import { FX, Sound } from './fx.js';
+import { Tracker, Body } from './tracking.js?v=3';
+import { Arms, SHOULDER, L1, L2, solveIK } from './arms.js?v=3';
+import { City } from './city.js?v=3';
+import { FX, Sound } from './fx.js?v=3';
 
 const $ = id => document.getElementById(id);
 const V = THREE.Vector3;
@@ -16,10 +16,13 @@ export const TUNE = {
   SMASH_MIN: 35,   // downward speed that counts as a smash
   FIST_R: 4.2,     // fist collision radius
   REACH_GRAB: 5.5, // how close an open hand must be to grab
-  PULL_BACK: 0.18, // reach drop that re-arms a punch on the same contact
+  PULL_BACK: 0.12, // arm-extension drop that re-arms a punch on the same contact
+  REARM_EXT: 0.7,  // or bring the arm in below this extension
   STILL_SPEED: 10, STILL_T: 0.15, // or: hold still this long to re-arm for a different target
-  LOST_PAUSE: 0.6  // seconds without the body before the round pauses
+  LOST_PAUSE: 0.6, // seconds without the body before the round pauses
+  AIM_UP_DEG: 9    // tilts copied arm directions up so a straight punch at the screen lands near the crosshair
 };
+const AIM_Q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), TUNE.AIM_UP_DEG * Math.PI / 180);
 
 const settings = { reducedShake: false, dev: false };
 try { Object.assign(settings, JSON.parse(localStorage.getItem('kaiju.settings') || '{}')); } catch (e) {}
@@ -51,33 +54,43 @@ addEventListener('resize', resize); resize();
 function mkHand(id, side) {
   return {
     id, side, tracked: false, xr: side * 0.6, yr: -2.4, r: 0.1, shape: 'open', curls: [0.2, 0.2, 0.2, 0.2, 0.2], roll: 0,
-    target: new V(), render: new V(side * 14, -40, -10), world: new V(), prevWorld: new V(), vel: new V(), speed: 0, peak: 0,
+    target: new V(), render: new V(side * 14, -40, -10),
+    E: new V(), W: new V(), rE: new V(), rW: new V(), fdir: new V(0, 0, -1), world: new V(), prevWorld: new V(), vel: new V(), speed: 0, peak: 0,
     lastT: 0, armed: false, armedBy: 'pull', hitR: 0, lastHitPt: null, stillT: 0, suppressUntil: 0,
     grab: null, hl: null, lastOpenT: -9, openNear: null, openT: 0, velHist: []
   };
 }
 const HANDS = { L: mkHand('L', -1), R: mkHand('R', 1) };
-function computeTarget(h) {
-  const px = h.xr * 15, py = -2 + h.yr * 13;
-  const dir = new V(px, py, -14).normalize();
-  h.target.copy(dir).multiplyScalar(18 + h.r * 35);
+const NEUTRAL = id => { const S = SHOULDER[id], E = S.clone().add(new V(0, -L1, 0)); return { E, W: E.clone().addScaledVector(new V(0, -0.3, -1).normalize(), L2) }; };
+for (const h of Object.values(HANDS)) { const n = NEUTRAL(h.id); h.E.copy(n.E); h.W.copy(n.W); h.rE.copy(n.E); h.rW.copy(n.W); solvePalm(h); h.render.copy(h.target); }
+function solvePalm(h) {
+  h.fdir.copy(h.W).sub(h.E).normalize();
+  h.target.copy(h.W).addScaledVector(h.fdir, 3.1);
+  h.r = SHOULDER[h.id].distanceTo(h.W) / (L1 + L2); // arm extension 0..1
 }
-for (const h of Object.values(HANDS)) { computeTarget(h); h.render.copy(h.target); }
 
 let state = 'menu', stateT = 0, holdT = 0, needDown = false, lostT = 0, pauseReason = '', score = 0, lastCount = 0;
 const now = () => performance.now() / 1000;
 
 function applyInput(id, inp, t) {
-  const h = HANDS[id];
+  const h = HANDS[id], S = SHOULDER[id];
   if (inp && inp.tracked) {
-    h.tracked = true; h.xr = inp.xr; h.yr = inp.yr; h.r = inp.r; h.shape = inp.shape; h.curls = inp.curls.slice(); h.roll = inp.roll || 0;
+    h.tracked = true; h.shape = inp.shape; h.curls = inp.curls.slice(); h.roll = inp.roll || 0;
+    if (inp.u3) { // camera: copy the player's own upper-arm and forearm directions
+      h.E.copy(S).addScaledVector(new V(inp.u3.x, inp.u3.y, inp.u3.z).applyQuaternion(AIM_Q), L1);
+      h.W.copy(h.E).addScaledVector(new V(inp.f3.x, inp.f3.y, inp.f3.z).applyQuaternion(AIM_Q), L2);
+    } else { // mouse / test input: knows where the hand goes, solve the elbow
+      h.xr = inp.xr; h.yr = inp.yr;
+      const px = inp.xr * 15, py = -2 + inp.yr * 13, dir = new V(px, py, -14).normalize();
+      const ik = solveIK(S, dir.multiplyScalar(18 + inp.r * 35), h.side); h.E.copy(ik.E); h.W.copy(ik.W);
+    }
   } else {
-    if (h.tracked) h.tracked = false;
-    h.xr += (h.side * 0.6 - h.xr) * 0.12; h.yr += (-2.4 - h.yr) * 0.1; h.r += (0.1 - h.r) * 0.12;
+    h.tracked = false;
+    const n = NEUTRAL(id); h.E.lerp(n.E, 0.12); h.W.lerp(n.W, 0.12);
     h.curls = h.curls.map(c => c + (0.25 - c) * 0.1);
     h.armed = false; h.suppressUntil = t + 0.25;
   }
-  computeTarget(h);
+  solvePalm(h);
   h.world.copy(h.target); rig.localToWorld(h.world);
   const dt = t - h.lastT;
   if (dt > 0 && dt < 0.25) h.vel.copy(h.world).sub(h.prevWorld).divideScalar(dt); else h.vel.set(0, 0, 0);
@@ -107,7 +120,7 @@ function gestures(h, t, dt) {
   if (!h.tracked || t < h.suppressUntil) { h.armed = false; return; }
   if (!h.armed) {
     h.stillT = h.speed < TUNE.STILL_SPEED ? h.stillT + dt : 0;
-    if (h.r < h.hitR - TUNE.PULL_BACK || h.r < 0.28) { h.armed = true; h.armedBy = 'pull'; }
+    if (h.r < h.hitR - TUNE.PULL_BACK || h.r < TUNE.REARM_EXT) { h.armed = true; h.armedBy = 'pull'; }
     else if (h.stillT > TUNE.STILL_T) { h.armed = true; h.armedBy = 'still'; }
   }
   if (!h.armed || h.speed < TUNE.RATTLE) return;
@@ -116,7 +129,7 @@ function gestures(h, t, dt) {
   const tang = h.vel.clone().addScaledVector(aim, -h.vel.dot(aim));
   const down = -tang.y;
   const smash = down > TUNE.SMASH_MIN && down > 0.6 * h.speed && h.shape !== 'point';
-  const punch = h.shape === 'fist';
+  const punch = h.shape === 'fist' || h.shape === 'other'; // a loosely closed hand still punches; open = slap (no hit), point = walk later
   if (!smash && !punch) return;
   // pulling a fist back out of a wall never counts: the swing must go outward or sideways
   const radial = h.vel.dot(aim);
@@ -206,9 +219,9 @@ function drawPreview(cv) {
   }
   for (const id of ['L', 'R']) {
     const s = body.hands[id]; if (!s.tracked) continue;
-    const cx = body.st.sc.x + s.xr * body.st.sw, cy = body.st.sc.y - s.yr * body.st.sw;
+    const cx = (body.st.sc.x + s.xr * body.st.sw) / body.st.aspect, cy = body.st.sc.y - s.yr * body.st.sw;
     g.fillStyle = id === 'L' ? '#ff7a3d' : '#3dd5ff'; g.beginPath(); g.arc(cx * W, cy * H, 9, 0, 7); g.fill();
-    g.font = 'bold 13px Rubik'; g.fillText(`${id} ${s.shape}`, cx * W + 12, cy * H + 4);
+    g.font = 'bold 13px Rubik'; g.fillText(`${id} ${s.shape}${s.mode === 'straight' ? ' (no elbow)' : ''}`, cx * W + 12, cy * H + 4);
   }
   g.strokeStyle = '#fff'; g.lineWidth = 1.5;
   for (const h of f.hands) for (const [a, b] of HB) { g.beginPath(); g.moveTo(h.lm[a].x * W, h.lm[a].y * H); g.lineTo(h.lm[b].x * W, h.lm[b].y * H); g.stroke(); }
@@ -319,8 +332,8 @@ $('bReset').onclick = resetCity;
 $('bRecal').onclick = recalibrate;
 $('bFull').onclick = () => { const d = document; (d.fullscreenElement ? d.exitFullscreen() : d.documentElement.requestFullscreen?.())?.catch?.(() => {}); };
 function syncTools() {
-  $('bShake').textContent = settings.reducedShake ? 'Shake: reduced' : 'Shake: full';
-  $('bDev').textContent = settings.dev ? 'Dev view: on' : 'Dev view';
+  $('bShake').textContent = settings.reducedShake ? 'Shake: low' : 'Shake';
+  $('bDev').textContent = settings.dev ? 'Dev: on' : 'Dev';
   $('dev').classList.toggle('hide', !settings.dev || state === 'menu');
   $('oShake').checked = settings.reducedShake; $('oDev').checked = settings.dev;
 }
@@ -357,10 +370,13 @@ function loop(ms) {
   if (state !== 'menu') flow(dt);
 
   const k = 1 - Math.exp(-dt * 30);
-  for (const h of Object.values(HANDS)) h.render.lerp(h.target, k);
+  for (const h of Object.values(HANDS)) {
+    h.rE.lerp(h.E, k); h.rW.lerp(h.W, k);
+    h.render.copy(h.rW).addScaledVector(h.rW.clone().sub(h.rE).normalize(), 3.1);
+  }
   arms.update(HANDS, dt);
   for (const h of Object.values(HANDS)) if (h.grab) {
-    const p = h.grab, w = h.render.clone().addScaledVector(h.render.clone().normalize(), 3).add(new V(0, -2.2, 0)); rig.localToWorld(w);
+    const p = h.grab, w = h.render.clone().addScaledVector(h.rW.clone().sub(h.rE).normalize(), 2.5).add(new V(0, -2.2, 0)); rig.localToWorld(w);
     p.pos.lerp(w, 0.6); p.group.rotation.y += (h.side * 0.4 - p.group.rotation.y) * 0.1;
   }
   city.update(dt); fx.update(dt);
@@ -384,18 +400,19 @@ function devText() {
   const B = body.st, f2 = n => (n ?? 0).toFixed(2), f0 = n => Math.round(n ?? 0);
   const line = id => {
     const h = HANDS[id], s = SIM ? sim[id] : body.hands[id];
-    return `${id}: ${h.tracked ? (SIM || s.fromHand ? 'hand' : 'pose') : 'LOST'} ${h.shape.padEnd(5)} curl ${h.curls.map(c => Math.round(c * 9)).join('')}\n` +
-      `   reach ${f2(h.r)} (size ${f2(s.sizeCue)} z ${f2(s.zCue)}) xy ${f2(h.xr)},${f2(h.yr)}\n` +
+    return `${id}: ${h.tracked ? (SIM ? 'sim' : s.mode + (s.fromHand ? '+hand' : '')) : 'LOST'} ${h.shape.padEnd(5)} curl ${h.curls.map(c => Math.round(c * 9)).join('')}\n` +
+      `   extend ${f2(h.r)}${SIM ? '' : ` · depth up ${f2(s.zu)} fore ${f2(s.zf)} · len ${f2(s.Lu)}/${f2(s.Lf)}`}\n` +
       `   speed ${f0(h.speed)} peak ${f0(h.peak)} ${h.armed ? 'ARMED(' + h.armedBy + ')' : 'not armed'}${h.grab ? ' HOLDING ' + h.grab.kind : h.hl ? ' can grab ' + h.hl.kind : ''}`;
   };
   const alive = city.tower.chunks.filter(c => c.alive && c.attached).length;
   $('devtxt').textContent =
     `render ${rfps} fps · tracking ${trackFps} fps · ${SIM ? 'SIM input' : 'camera'}\nstate ${state}${state === 'paused' ? ' (' + pauseReason + ')' : ''}\n` +
-    (SIM ? '' : `body ${B.present ? 'yes' : 'NO'} · ${B.framing.msg}\nhead yaw ${f0(B.yawC)}° pitch ${f0(B.pitchC)}° · sw ${f2(B.sw)}${body.calib ? '' : ' · NOT CALIBRATED'}\n`) +
+    (SIM ? '' : `body ${B.present ? 'yes' : 'NO'} · ${B.framing.msg}\nhand model ${tracker?.slow ? 'every other frame (slow machine)' : 'every frame'} · ${Math.round(tracker?.ms || 0)} ms\nhead yaw ${f0(B.yawC)}° pitch ${f0(B.pitchC)}° · sw ${f2(B.sw)}${body.calib ? '' : ' · NOT CALIBRATED'}\n`) +
     `${line('L')}\n${line('R')}\nthresholds rattle ${TUNE.RATTLE} break ${TUNE.BREAK} heavy ${TUNE.HEAVY}\n` +
     `last hit ${lastAction ? `${lastAction.hand} ${lastAction.kind} p${lastAction.power} @${lastAction.speed}` : '—'}\ntower ${alive}/${city.tower.chunks.length} sections · collapses ${city.tower.collapsed}`;
 }
 syncTools();
 setState('menu');
 requestAnimationFrame(loop);
-window.__kaiju = { renderer, hitLog, sim, HANDS, city, TUNE, get state() { return state; }, get score() { return score; }, setState, startDevice, scripted: false, clearGestures };
+window.__kaiju = { renderer, hitLog, sim, HANDS, city, TUNE, get state() { return state; }, get score() { return score; }, setState, startDevice, scripted: false, clearGestures,
+  feedFrame(frame) { body.update(frame); for (const id of ['L', 'R']) applyInput(id, body.hands[id], frame.t / 1000); }, body };

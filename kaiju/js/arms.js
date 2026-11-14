@@ -3,8 +3,20 @@
 import * as THREE from 'three';
 
 const V = THREE.Vector3;
-export const SHOULDER = { L: new V(-16, -15, 6), R: new V(16, -15, 6) };
-export const L1 = 28, L2 = 32;
+export const SHOULDER = { L: new V(-14, -10, 4), R: new V(14, -10, 4) };
+export const L1 = 27, L2 = 27;
+
+// Two-bone IK (used by mouse/sim input, which only knows where the hand should be)
+export function solveIK(S, T, side) {
+  const toT = T.clone().sub(S), dT = toT.length() || 1, dirT = toT.divideScalar(dT);
+  const Wt = T.clone().addScaledVector(dirT, -3.1);
+  const sw = Wt.clone().sub(S); let d = sw.length(); const dir = sw.divideScalar(d || 1);
+  d = Math.min(Math.max(d, Math.abs(L1 - L2) + 0.5), L1 + L2 - 0.05);
+  const a = (L1 * L1 + d * d - L2 * L2) / (2 * d), hgt = Math.sqrt(Math.max(0, L1 * L1 - a * a));
+  const pole = new V(side * 0.55, -1, 0.35).normalize();
+  const ortho = pole.sub(dir.clone().multiplyScalar(pole.dot(dir))).normalize();
+  return { E: S.clone().addScaledVector(dir, a).addScaledVector(ortho, hgt), W: S.clone().addScaledVector(dir, d) };
+}
 
 function scaleTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 256;
@@ -93,21 +105,11 @@ export class Arms {
     return { base, mid };
   }
 
-  // target: hand centre in camera space. H: {render, curls, roll, visible}
+  // H[id].rE / rW: elbow and wrist in camera space (already solved by the game)
   update(H, dt) {
     for (const id of ['L', 'R']) {
       const A = this.arms[id], h = H[id], S = SHOULDER[id];
-      const T = h.render;
-      const toT = T.clone().sub(S); const dT = toT.length() || 1; const dirT = toT.clone().divideScalar(dT);
-      const W = T.clone().addScaledVector(dirT, -3.4); // wrist sits behind the palm
-      const sw = W.clone().sub(S); let d = sw.length(); const dir = sw.divideScalar(d || 1);
-      d = Math.min(Math.max(d, Math.abs(L1 - L2) + 0.5), L1 + L2 - 0.05);
-      const a = (L1 * L1 + d * d - L2 * L2) / (2 * d), hgt = Math.sqrt(Math.max(0, L1 * L1 - a * a));
-      const pole = new V(A.side * 0.55, -1, 0.35).normalize();
-      const ortho = pole.sub(dir.clone().multiplyScalar(pole.dot(dir))).normalize();
-      const E = S.clone().addScaledVector(dir, a).addScaledVector(ortho, hgt);
-      const Wr = S.clone().addScaledVector(dir, d);
-
+      const E = h.rE, Wr = h.rW;
       const yUp = new V(0, 1, 0);
       const orient = (obj, from, to) => {
         const v = to.clone().sub(from); const len = v.length();
