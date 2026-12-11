@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DON'T BLINK</title>
+<meta name="description" content="A co-op horror game for 1–4 friends. Your webcam watches your real eyes: the statues in Hollow Manor only move when nobody is looking — or when you blink.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 52 30'%3E%3Cpath d='M6 15 Q26 1 46 15 Q26 29 6 15Z' fill='%23ebe3cf'/%3E%3Ccircle cx='26' cy='15' r='6' fill='%23c2142e'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IM+Fell+English+SC&family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }</script>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
+<style>
+:root{--bone:#ebe3cf;--dim:#a99f8c;--blood:#c2142e;--ink:#08070a;--panel:rgba(10,8,11,.86);--line:rgba(235,227,207,.16);--ok:#9fe3b8}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#000;color:var(--bone);font:16px/1.45 Rubik,system-ui,sans-serif}
+canvas#view{position:fixed;inset:0;width:100%;height:100%;display:block}
+.hide{display:none!important}
+h1,h2,h3,.fell{font-family:'IM Fell English SC',Georgia,serif;font-weight:400}
+button{font:500 16px Rubik,sans-serif;min-height:46px;padding:0 20px;border-radius:4px;border:1px solid var(--bone);background:var(--bone);color:var(--ink);cursor:pointer;letter-spacing:.01em}
+button.alt{background:transparent;color:var(--bone)}
+button.red{background:var(--blood);border-color:var(--blood);color:#fff}
+button:hover{filter:brightness(1.1)}button:disabled{opacity:.4;cursor:default;filter:none}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--blood);outline-offset:2px}
+input,select{font:16px Rubik,sans-serif;min-height:46px;padding:0 12px;border-radius:4px;border:1px solid var(--line);background:rgba(0,0,0,.6);color:var(--bone)}
+input[type=range]{min-height:auto;padding:0;accent-color:var(--blood)}
+.screen{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:20px;overflow:auto}
+.grain{position:fixed;inset:-50%;z-index:30;pointer-events:none;opacity:.07;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");animation:grain .5s steps(4) infinite}
+@keyframes grain{0%{transform:translate(0,0)}25%{transform:translate(-3%,2%)}50%{transform:translate(2%,-3%)}75%{transform:translate(-2%,-1%)}}
+.vig{position:fixed;inset:0;z-index:9;pointer-events:none;background:radial-gradient(ellipse at center,transparent 45%,rgba(0,0,0,.75) 100%)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div class="vig"></div>
+
+<!-- ============ MENU ============ -->
+<style>
+#menu{background:linear-gradient(90deg,rgba(0,0,0,.92) 0%,rgba(0,0,0,.7) 42%,rgba(0,0,0,0) 75%);place-items:center start}
+.mcol{width:min(470px,100%);margin-left:clamp(0px,6vw,90px)}
+#menu h1{font-size:clamp(64px,10vw,124px);line-height:.86;margin:0;letter-spacing:-.01em;color:var(--bone);text-shadow:0 0 30px rgba(194,20,46,.35)}
+#menu h1 span{display:block;color:var(--blood)}
+.tag{margin:16px 0 26px;font-size:18px;color:var(--dim);max-width:30em}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1 1 140px}
+.field{display:grid;gap:6px;margin-bottom:14px}.field label{font-size:13px;color:var(--dim)}
+.stack{display:grid;gap:10px}
+.joinrow{display:flex;gap:10px}.joinrow input{flex:1;text-transform:uppercase;letter-spacing:.2em;font-weight:700}
+.how{margin-top:26px;border-top:1px solid var(--line);padding-top:16px;color:var(--dim);font-size:15px}
+.how b{color:var(--bone);font-weight:500}
+.how ol{margin:8px 0 0;padding-left:20px}.how li{margin:3px 0}
+.small{font-size:13px;color:var(--dim)}
+</style>
+<section id="menu" class="screen">
+  <div class="mcol">
+    <h1>Don't<span>Blink</span></h1>
+    <p class="tag">Hollow Manor is full of statues. They only move when nobody is looking at them. Your webcam is watching your real eyes.</p>
+    <div class="field"><label for="name">Your name</label><input id="name" maxlength="14" autocomplete="off" placeholder="Name"></div>
+    <div class="stack">
+      <button id="bSolo">Play alone</button>
+      <div class="row"><button id="bHost" class="alt">Host a room</button></div>
+      <div class="joinrow"><input id="code" maxlength="5" placeholder="CODE" aria-label="Room code"><button id="bJoin" class="alt">Join</button></div>
+    </div>
+    <div class="how">
+      <b>How it works</b>
+      <ol>
+        <li>When you blink, look away from the screen, or turn your back, the statues move.</li>
+        <li>Find the glass eyes hidden around the manor, then escape through the courtyard gate.</li>
+        <li>With friends, take turns watching. If anyone can see a statue, it stays frozen.</li>
+      </ol>
+      <p class="small">WASD to move, mouse to look, Shift to sprint, hold E to take a glass eye. Needs a computer with a webcam (it also works without one). Video never leaves your device.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ EYE CHECK ============ -->
+<style>
+#setup{background:rgba(0,0,0,.82)}
+.card{width:min(860px,100%);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:clamp(18px,3vw,30px)}
+.card h2{font-size:clamp(32px,4vw,44px);margin:0 0 4px;line-height:1.05}
+.split{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:24px;margin-top:16px}
+@media(max-width:720px){.split{grid-template-columns:minmax(0,1fr)}}
+#prev{position:relative;aspect-ratio:4/3;background:#000;border-radius:4px;overflow:hidden;border:1px solid var(--line)}
+#prev video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1);display:block}
+#prev .ph{position:absolute;inset:0;display:grid;place-items:center;color:var(--dim);text-align:center;padding:20px}
+.meter{margin-top:12px;display:grid;gap:6px}
+.mbar{position:relative;height:12px;background:rgba(255,255,255,.08);border-radius:2px;overflow:hidden}
+.mbar i{position:absolute;inset:0 auto 0 0;width:0;background:var(--bone)}
+.mbar b{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--blood)}
+.eyestate{display:flex;align-items:center;gap:10px;font-size:20px;min-height:40px}
+.eyestate svg{width:52px;height:30px}
+#stepTxt{font-size:22px;min-height:64px;margin:6px 0 14px;line-height:1.25}
+.steps{display:grid;gap:10px}
+</style>
+<section id="setup" class="screen hide">
+  <div class="card">
+    <h2>Eye check</h2>
+    <p class="small" style="margin:0">The game reads your blinks with the webcam, entirely on this computer. Sit about an arm's length away with your face lit.</p>
+    <div class="split">
+      <div>
+        <div id="prev"><div class="ph" id="prevPh">Camera is off</div></div>
+        <div class="meter">
+          <div class="small">Eyelids (red line = blink point)</div>
+          <div class="mbar"><i id="mFill"></i><b id="mThr"></b></div>
+        </div>
+      </div>
+      <div class="steps">
+        <div class="eyestate"><svg id="myEyeBig" viewBox="0 0 52 30"></svg><span id="eyeWord">Not started</span></div>
+        <div id="stepTxt">Turn on your camera, then do the 4-second check so the game knows what your blink looks like.</div>
+        <button id="bCam">Turn on camera</button>
+        <button id="bCal" class="alt hide">Run the 4-second check</button>
+        <div class="field hide" id="sensBox" style="margin:0"><label for="sens">Blink sensitivity</label><input type="range" id="sens" min="-15" max="15" value="0"></div>
+        <button id="bGo" class="red" disabled>Continue</button>
+        <button id="bNoCam" class="alt">Play without a camera</button>
+        <p class="small" style="margin:0">Without a camera you blink automatically every few seconds (hold Space to close your eyes).</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ LOBBY ============ -->
+<style>
+#lobby{background:rgba(0,0,0,.8)}
+.codeBig{font:700 clamp(46px,8vw,78px)/1 Rubik,sans-serif;letter-spacing:.18em;color:var(--bone);margin:6px 0}
+#plist{list-style:none;margin:16px 0;padding:0;display:grid;gap:8px}
+#plist li{display:flex;align-items:center;gap:12px;padding:10px 14px;border:1px solid var(--line);border-radius:4px;background:rgba(0,0,0,.4)}
+#plist .dot{width:14px;height:14px;border-radius:50%}
+#plist .nm{flex:1;font-size:18px}
+#plist svg{width:44px;height:26px}
+.lobgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
+@media(max-width:720px){.lobgrid{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section id="lobby" class="screen hide">
+  <div class="card">
+    <div class="lobgrid">
+      <div>
+        <div class="small">Room code</div>
+        <div class="codeBig" id="lCode">-----</div>
+        <div class="row" style="max-width:360px"><button id="bCopy" class="alt">Copy invite link</button></div>
+        <p class="small" id="lHint">Friends open the game and type this code, or use your invite link.</p>
+      </div>
+      <div>
+        <div class="small">Players (up to 4)</div>
+        <ul id="plist"></ul>
+        <div class="field" id="diffBox"><label for="diff">Difficulty</label>
+          <select id="diff"><option value="easy">Easy: slower statues, fewer of them</option><option value="normal" selected>Normal</option><option value="nightmare">Nightmare: fast, and more of them</option></select></div>
+        <div class="row"><button id="bStart" class="red">Start</button><button id="bLeave" class="alt">Leave</button></div>
+        <p class="small" id="lWait"></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ HUD ============ -->
+<style>
+#hud{position:fixed;inset:0;z-index:10;pointer-events:none}
+#obj{position:absolute;left:18px;top:16px;background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:10px 14px;max-width:min(330px,calc(100vw - 36px))}
+#obj .ttl{font-family:'IM Fell English SC',serif;font-size:22px;line-height:1}
+#obj .eyes{display:flex;gap:6px;margin-top:8px}
+#obj .eyes i{width:18px;height:18px;border-radius:50%;border:1px solid var(--dim);background:radial-gradient(circle at 50% 50%,#000 22%,transparent 24%)}
+#obj .eyes i.got{background:radial-gradient(circle at 50% 50%,#000 22%,#2f7d5c 24%,#2f7d5c 48%,#eee8dc 50%);border-color:#eee8dc}
+#obj .sub{font-size:14px;color:var(--dim);margin-top:6px}
+#team{position:absolute;right:18px;top:16px;display:grid;gap:6px;width:min(250px,40vw)}
+#team .p{display:flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--c);border-radius:4px;padding:6px 10px}
+#team .p .n{flex:1;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#team .p .s{font-size:12px;color:var(--dim)}
+#team .p svg{width:40px;height:24px;flex:none}
+#team .p.out{opacity:.5}
+#cross{position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:50%;background:rgba(235,227,207,.7)}
+#prompt{position:absolute;left:50%;top:calc(50% + 34px);transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:8px 14px;font-size:16px;white-space:nowrap}
+#prompt .pb{height:3px;background:rgba(255,255,255,.12);margin-top:6px}#prompt .pb i{display:block;height:100%;width:0;background:var(--ok)}
+#grace{position:absolute;left:50%;top:18px;transform:translateX(-50%);font-family:'IM Fell English SC',serif;font-size:clamp(22px,3vw,34px);text-shadow:0 2px 12px #000;text-align:center}
+#me{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:flex;align-items:center;gap:14px;background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:8px 14px}
+#me svg{width:46px;height:28px}
+#me .lab{font-size:13px;color:var(--dim)}#me .st{font-size:16px;min-width:9em}
+#stam{width:120px;height:4px;background:rgba(255,255,255,.1)}#stam i{display:block;height:100%;width:100%;background:var(--bone)}
+#away{position:absolute;left:50%;bottom:84px;transform:translateX(-50%);color:#fff;background:var(--blood);padding:6px 14px;border-radius:4px;font-weight:700;letter-spacing:.04em}
+#feed{position:absolute;left:18px;top:50%;transform:translateY(-50%);display:grid;gap:6px;max-width:min(420px,60vw)}
+#feed div{background:var(--panel);border-left:3px solid var(--blood);padding:6px 12px;font-size:15px;transition:opacity 1s}
+#spec{position:absolute;left:50%;top:70px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:8px 14px;font-size:15px;text-align:center}
+#danger{position:fixed;inset:0;z-index:8;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,transparent 40%,rgba(120,0,10,.55) 100%)}
+.lid{position:fixed;left:0;right:0;height:51%;z-index:11;background:#000;pointer-events:none;transition:transform .07s linear}
+#lidT{top:0;transform:translateY(-101%);border-radius:0 0 50% 50%/0 0 20% 20%}
+#lidB{bottom:0;transform:translateY(101%);border-radius:50% 50% 0 0/20% 20% 0 0}
+body.shut #lidT,body.shut #lidB{transform:translateY(0)}
+#flash{position:fixed;inset:0;z-index:12;pointer-events:none;background:#7a0010;opacity:0}
+#black{position:fixed;inset:0;z-index:13;background:#000;display:grid;place-items:center;opacity:0;pointer-events:none;transition:opacity .5s}
+#black.on{opacity:1}
+#black h2{font-size:clamp(46px,9vw,110px);margin:0;color:var(--blood);text-align:center;line-height:.9}
+#black p{text-align:center;color:var(--dim);font-size:18px}
+</style>
+<div id="hud" class="hide">
+  <div id="obj"><div class="ttl" id="objT">Find the glass eyes</div><div class="eyes" id="objE"></div><div class="sub" id="objS"></div></div>
+  <div id="team"></div>
+  <div id="cross"></div>
+  <div id="prompt" class="hide"><span id="promptT">Hold E to take the glass eye</span><div class="pb"><i id="promptB"></i></div></div>
+  <div id="grace"></div>
+  <div id="spec" class="hide"></div>
+  <div id="feed"></div>
+  <div id="away" class="hide">LOOK AT THE SCREEN</div>
+  <div id="me"><svg id="myEye" viewBox="0 0 52 30"></svg><div><div class="lab">Your eyes</div><div class="st" id="myEyeT">Open</div></div><div><div class="lab">Breath</div><div id="stam"><i id="stamI"></i></div></div></div>
+</div>
+<div id="danger"></div>
+<div class="lid" id="lidT"></div><div class="lid" id="lidB"></div>
+<div id="flash"></div>
+<div id="black"><div><h2 id="blackT">You blinked</h2><p id="blackS"></p></div></div>
+
+<!-- ============ PAUSE ============ -->
+<style>
+#pause{background:rgba(0,0,0,.72);z-index:25}
+#pause .card{max-width:520px;text-align:left}
+#pause .warn{color:#ff8a8a;margin:4px 0 16px}
+.set{display:grid;gap:12px;margin:16px 0}
+</style>
+<section id="pause" class="screen hide">
+  <div class="card">
+    <h2>Paused?</h2>
+    <p class="warn">The manor doesn't pause. While this menu is open, you aren't watching anything.</p>
+    <button id="bResume" class="red" style="width:100%">Back to the manor</button>
+    <div class="set">
+      <div class="field" style="margin:0"><label for="sens2">Blink sensitivity</label><input type="range" id="sens2" min="-15" max="15" value="0"></div>
+      <div class="field" style="margin:0"><label for="mouse">Mouse speed</label><input type="range" id="mouse" min="20" max="300" value="100"></div>
+      <div class="field" style="margin:0"><label for="vol">Volume</label><input type="range" id="vol" min="0" max="100" value="80"></div>
+    </div>
+    <button id="bQuit" class="alt" style="width:100%">Leave the game</button>
+  </div>
+</section>
+
+<!-- ============ END ============ -->
+<style>
+#end{background:rgba(0,0,0,.86);z-index:22}
+#end h2{font-size:clamp(46px,8vw,96px);margin:0;line-height:.9}
+#end .res{margin:18px 0;display:grid;gap:8px}
+#end .res div{display:grid;grid-template-columns:14px minmax(0,1fr) auto;align-items:center;gap:12px;padding:10px 14px;border:1px solid var(--line);border-radius:4px;background:rgba(0,0,0,.4)}
+#end .res i{width:14px;height:14px;border-radius:50%}
+#end .res span{color:var(--dim);font-size:14px;text-align:right}
+</style>
+<section id="end" class="screen hide">
+  <div class="card" style="max-width:640px">
+    <h2 id="endT">You escaped</h2>
+    <p class="small" id="endS"></p>
+    <div class="res" id="endR"></div>
+    <div class="row"><button id="bAgain" class="red">Play again</button><button id="bMenu" class="alt">Main menu</button></div>
+    <p class="small" id="endW"></p>
+  </div>
+</section>
+
+<style>
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:40;background:var(--blood);color:#fff;padding:10px 16px;border-radius:4px;max-width:90vw;box-shadow:0 8px 30px rgba(0,0,0,.6)}
+#load{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:#000;font-family:'IM Fell English SC',serif;font-size:28px;color:var(--dim)}
+</style>
+<div id="toast" class="hide"></div>
+<div id="load">Opening the manor…</div>
+<div class="grain"></div>
+<script type="module" src="js/main.js?v=2"></script>
+</body>
+</html>
