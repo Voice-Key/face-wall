@@ -30,4 +30,5 @@ Host-authoritative. Each client sends `{x, z, yaw, pitch, e: eyes, o: [statue id
 - Node referee test: statues stay put for 5 s while watched; they move during a blink; an unwatched solo player is caught (~8 s); relics → gate → escape → win; far picks and double picks rejected; every spawn and relic is reachable.
 - Headless Chrome, solo: watched statue moved 0.0 m in 2 s; moved ~0.6–2 m during a forced blink with a pose change; turning around → caught → jump scare → "It was behind you" → end screen → play again.
 - Headless Chrome, two tabs (`?net=local`): lobby with 2 players, start, avatars and eye badges sync, a statue stays frozen for 2.6 s while only the friend watches (host's eyes shut), moves once both blink, catch → spectate the host, gate opens for both, escape, end screen on both, Play again → both back in the lobby. No console errors.
-- **Still needed:** a real webcam blink test (tune the threshold, or the 30°/26° look-away angles), and a real online game over PeerJS between two computers.
+- Live site: a solo round starts with no console errors. Two separate browsers joined the same online room over real PeerJS (code QATST) and both reached the lobby.
+- **Still needed:** a real webcam blink test (tune the threshold, or the 30°/26° look-away angles), and a full online round between two real computers.
