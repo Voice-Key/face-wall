@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>North Pole Radio</title>
+<meta name="description" content="A cozy Christmas radio: 35 hand-picked holiday songs, shuffled stations, and a gift box that pulls a surprise song for you.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Mountains+of+Christmas:wght@700&family=Nunito+Sans:opsz,wght@6..12,400;6..12,600;6..12,800&display=swap" rel="stylesheet">
+<style>
+:root{--pine:#0c2a22;--pine2:#123a2f;--pine3:#1a4a3c;--berry:#c22a37;--berry2:#e0414e;--gold:#f4c55c;--snow:#f7f1e6;--mist:#a9c2b7;--line:rgba(247,241,230,.12)}
+*{box-sizing:border-box;min-width:0}
+html{color-scheme:dark}
+body{margin:0;min-height:100vh;background:radial-gradient(1200px 600px at 70% -10%,#1d5243 0%,transparent 60%),radial-gradient(900px 500px at -10% 110%,#3a0f16 0%,transparent 55%),var(--pine);color:var(--snow);font:16px/1.55 "Nunito Sans",system-ui,sans-serif;overflow-x:clip}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--gold);outline-offset:3px;border-radius:10px}
+a{color:var(--gold)}
+#snow{position:fixed;inset:0;pointer-events:none;z-index:0}
+.wrap{position:relative;z-index:1;max-width:1240px;margin:0 auto;padding:0 20px 48px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="snow" aria-hidden="true"></canvas>
+
+<style>
+.lights{position:relative;z-index:1;height:54px;width:100%;display:block}
+.lights .b{animation:tw 2.4s ease-in-out infinite}
+.lights .b:nth-child(3n){animation-delay:.8s}.lights .b:nth-child(3n+1){animation-delay:1.6s}
+@keyframes tw{0%,100%{opacity:1}50%{opacity:.35}}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 20px;padding:6px 0 18px}
+.logo{display:flex;align-items:center;gap:14px}
+.logo h1{margin:0;font:700 clamp(34px,5vw,52px)/1.05 "Mountains of Christmas",cursive;color:var(--snow);letter-spacing:.5px}
+.logo p{margin:2px 0 0;color:var(--mist);font-size:15px}
+.onair{display:inline-flex;align-items:center;gap:8px;background:var(--berry);color:#fff;font-weight:800;font-size:13px;padding:4px 10px;border-radius:99px}
+.onair i{width:8px;height:8px;border-radius:50%;background:#fff;animation:tw 1.2s infinite}
+.count{display:flex;align-items:baseline;gap:10px;background:rgba(0,0,0,.25);border:1px solid var(--line);padding:10px 16px;border-radius:16px}
+.count b{font:700 34px/1 "Mountains of Christmas",cursive;color:var(--gold)}
+.count span{color:var(--mist);font-size:14px}
+</style>
+<svg class="lights" viewBox="0 0 1200 54" preserveAspectRatio="none" aria-hidden="true" id="lights"></svg>
+<div class="wrap">
+<header>
+  <div class="logo">
+    <div>
+      <h1>North Pole Radio</h1>
+      <p><span class="onair"><i></i>On air</span> &nbsp;Hand-picked Christmas songs, playing all season</p>
+    </div>
+  </div>
+  <div class="count" id="count"><b id="days">–</b><span id="daysLbl">days until Christmas</span></div>
+</header>
+
+<style>
+.main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:22px;align-items:start}
+@media (max-width:900px){.main{grid-template-columns:minmax(0,1fr)}}
+.card{background:linear-gradient(180deg,rgba(26,74,60,.75),rgba(12,42,34,.85));border:1px solid var(--line);border-radius:22px;box-shadow:0 20px 50px rgba(0,0,0,.35)}
+.player{padding:16px}
+.screen{position:relative;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:#06140f;border:2px solid rgba(244,197,92,.55);box-shadow:0 0 0 6px rgba(244,197,92,.08),0 0 40px rgba(244,197,92,.12)}
+.screen iframe,#yt{position:absolute;inset:0;width:100%;height:100%;border:0}
+.cover{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;background:radial-gradient(circle at 50% 40%,#1f5a49,#071812 70%);z-index:2;transition:opacity .4s}
+.cover.hide{opacity:0;pointer-events:none}
+.cover h2{margin:10px 0 4px;font:700 clamp(26px,4vw,40px)/1.1 "Mountains of Christmas",cursive}
+.cover p{margin:0 0 16px;color:var(--mist)}
+.big{display:inline-flex;align-items:center;gap:10px;background:var(--berry);color:#fff;font-weight:800;font-size:18px;padding:14px 26px;border-radius:99px;box-shadow:0 8px 24px rgba(194,42,55,.45);transition:transform .15s,background .15s}
+.big:hover{background:var(--berry2);transform:translateY(-2px)}
+@media (max-width:600px){.cover svg{display:none}.cover h2{font-size:24px;margin:0 0 2px}.cover p{font-size:13px;margin-bottom:10px}.big{font-size:16px;padding:10px 20px}}
+.now{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:16px 4px 4px}
+.now h2{margin:0;font-size:clamp(22px,3vw,30px);line-height:1.15;font-weight:800}
+.now .by{color:var(--mist);font-size:16px;margin-top:2px}
+.now .by em{font-style:normal;color:var(--gold);font-weight:600}
+.heart{flex:none;width:46px;height:46px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.25);border:1px solid var(--line);transition:transform .15s}
+.heart svg{width:22px;height:22px;fill:none;stroke:var(--snow);stroke-width:2}
+.heart.on svg{fill:var(--berry2);stroke:var(--berry2)}
+.heart:active{transform:scale(.9)}
+.bar{display:flex;align-items:center;gap:10px;padding:10px 4px 0;font-size:13px;color:var(--mist);font-variant-numeric:tabular-nums}
+.track{flex:1;height:22px;display:flex;align-items:center;cursor:pointer;touch-action:none}
+.track div{position:relative;height:6px;width:100%;border-radius:9px;background:rgba(255,255,255,.14)}
+.track span{position:absolute;inset:0 auto 0 0;width:0;border-radius:9px;background:linear-gradient(90deg,var(--berry),var(--gold))}
+.track span::after{content:"";position:absolute;right:-7px;top:50%;width:14px;height:14px;margin-top:-7px;border-radius:50%;background:var(--snow);box-shadow:0 0 10px rgba(244,197,92,.7)}
+.ctrls{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:10px 0 2px}
+.ctrls .mid{display:flex;align-items:center;gap:8px}
+.ib{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;color:var(--snow);transition:background .15s}
+.ib:hover{background:rgba(255,255,255,.08)}
+.ib svg{width:24px;height:24px;fill:currentColor}
+.ib.on{color:var(--gold)}
+.ib.pp{width:64px;height:64px;background:var(--snow);color:var(--pine)}
+.ib.pp:hover{background:#fff}
+.ib.pp svg{width:30px;height:30px}
+.rep{position:relative}
+.rep b{position:absolute;right:6px;bottom:6px;font-size:10px;line-height:1;background:var(--gold);color:var(--pine);border-radius:6px;padding:2px 3px}
+.vol{display:flex;align-items:center;gap:6px}
+.vol input{width:110px;accent-color:var(--gold)}
+.side{display:flex;align-items:center;gap:4px}
+.yt{font-size:14px;color:var(--mist);text-decoration:none;padding:10px 8px}
+.yt:hover{color:var(--gold)}
+</style>
+<div class="main">
+<section class="card player" aria-label="Player">
+  <div class="screen">
+    <div id="yt"></div>
+    <div class="cover" id="cover">
+      <div>
+        <svg width="74" height="74" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="#0c2a22" stroke="#f4c55c" stroke-width="2"/><circle cx="32" cy="32" r="22" fill="none" stroke="rgba(247,241,230,.15)"/><circle cx="32" cy="32" r="15" fill="none" stroke="rgba(247,241,230,.15)"/><circle cx="32" cy="32" r="7" fill="#c22a37"/><circle cx="32" cy="32" r="2" fill="#f7f1e6"/></svg>
+        <h2>Ready when you are</h2>
+        <p id="coverMsg">Press play and I'll start pulling songs.</p>
+        <button class="big" id="start"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Start the radio</button>
+      </div>
+    </div>
+  </div>
+  <div class="now">
+    <div>
+      <h2 id="title">All I Want for Christmas Is You</h2>
+      <div class="by"><span id="artist">Mariah Carey</span> · <em id="year">1994</em></div>
+    </div>
+    <button class="heart" id="fav" aria-label="Add to favorites" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 20.5s-7.5-4.6-9.3-9.2C1.5 8 3.6 4.5 7.2 4.5c2 0 3.5 1.1 4.8 2.8 1.3-1.7 2.8-2.8 4.8-2.8 3.6 0 5.7 3.5 4.5 6.8-1.8 4.6-9.3 9.2-9.3 9.2z"/></svg></button>
+  </div>
+  <div class="bar"><span id="cur">0:00</span><div class="track" id="seek" role="slider" aria-label="Song position" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div><span id="fill"></span></div></div><span id="dur">0:00</span></div>
+  <div class="ctrls">
+    <div class="side">
+      <button class="ib on" id="shuf" aria-label="Shuffle" aria-pressed="true" title="Shuffle (S)"><svg viewBox="0 0 24 24"><path d="M10.6 9.2 5.4 4 4 5.4l5.2 5.2 1.4-1.4zM14.5 4l2 2L4 18.6 5.4 20 18 7.5l2 2V4h-5.5zm.3 9.4-1.4 1.4 3.1 3.1-2 2.1H20v-5.5l-2 2-3.2-3.1z"/></svg></button>
+      <button class="ib on rep" id="rep" aria-label="Repeat all" title="Repeat (R)"><svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg><b id="repOne" hidden>1</b></button>
+    </div>
+    <div class="mid">
+      <button class="ib" id="prev" aria-label="Previous song" title="Previous (P)"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+      <button class="ib pp" id="pp" aria-label="Play"><svg viewBox="0 0 24 24" id="ppIcon"><path d="M8 5v14l11-7z"/></svg></button>
+      <button class="ib" id="next" aria-label="Next song" title="Next (N)"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+    </div>
+    <div class="side">
+      <div class="vol"><svg width="20" height="20" viewBox="0 0 24 24" fill="#a9c2b7" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/></svg><input type="range" id="vol" min="0" max="100" value="80" aria-label="Volume"></div>
+    </div>
+  </div>
+  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;border-top:1px solid var(--line);margin-top:8px;padding-top:4px">
+    <a class="yt" id="ytLink" href="#" target="_blank" rel="noopener">Open this song on YouTube ↗</a>
+    <a class="yt" id="ytAll" href="#" target="_blank" rel="noopener">Play this station on YouTube ↗</a>
+  </div>
+</section>
+
+<style>
+aside{display:grid;gap:22px}
+.pull{padding:20px;display:grid;grid-template-columns:120px minmax(0,1fr);gap:16px;align-items:center;overflow:hidden;position:relative}
+.pull h3{margin:0;font:700 30px/1.05 "Mountains of Christmas",cursive;color:var(--gold)}
+.pull p{margin:4px 0 12px;color:var(--mist);font-size:15px}
+.gift{width:120px;height:120px;cursor:pointer;overflow:visible}
+.gift .lid{transform-origin:60px 46px;transition:transform .5s cubic-bezier(.3,1.6,.5,1)}
+.gift.shake{animation:shake .5s ease-in-out 2}
+.gift.open .lid{transform:translateY(-26px) rotate(-14deg)}
+@keyframes shake{0%,100%{transform:rotate(0)}20%{transform:rotate(-8deg)}40%{transform:rotate(7deg)}60%{transform:rotate(-5deg)}80%{transform:rotate(4deg)}}
+.gbtn{background:var(--gold);color:var(--pine);font-weight:800;padding:12px 20px;border-radius:99px;transition:transform .15s}
+.gbtn:hover{transform:translateY(-2px)}
+.pulled{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;padding:20px 24px;background:linear-gradient(135deg,#c22a37,#8e1622);transform:translateY(105%);transition:transform .45s cubic-bezier(.2,.9,.3,1.1)}
+.pulled.show{transform:none}
+.pulled small{font-weight:800;color:#ffd9dc;font-size:13px}
+.pulled b{font-size:22px;line-height:1.2;margin:4px 0 2px}
+.pulled span{color:#ffe7e9}
+</style>
+<aside>
+  <section class="card pull" aria-label="Pull a song">
+    <svg class="gift" id="gift" viewBox="0 0 120 120" role="button" tabindex="0" aria-label="Open the gift to pull a random song">
+      <ellipse cx="60" cy="112" rx="44" ry="6" fill="rgba(0,0,0,.3)"/>
+      <rect x="18" y="50" width="84" height="60" rx="6" fill="#c22a37"/>
+      <rect x="18" y="50" width="84" height="60" rx="6" fill="url(#gs)" opacity=".35"/>
+      <rect x="52" y="50" width="16" height="60" fill="#f4c55c"/>
+      <g class="lid">
+        <rect x="12" y="36" width="96" height="18" rx="5" fill="#e0414e"/>
+        <rect x="52" y="36" width="16" height="18" fill="#f4c55c"/>
+        <path d="M60 36c-6-14-26-18-26-6 0 7 14 7 26 6zm0 0c6-14 26-18 26-6 0 7-14 7-26 6z" fill="#f4c55c" stroke="#d9a63a" stroke-width="2"/>
+        <circle cx="60" cy="35" r="5" fill="#d9a63a"/>
+      </g>
+      <defs><pattern id="gs" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.6" fill="#fff"/><circle cx="9" cy="9" r="1.6" fill="#fff"/></pattern></defs>
+    </svg>
+    <div>
+      <h3>Pull a song</h3>
+      <p>Can't decide? Shake the gift and I'll pick one for you, no repeats until you've heard them all.</p>
+      <button class="gbtn" id="pullBtn">Open the gift</button>
+    </div>
+    <div class="pulled" id="pulled" aria-live="polite"><small>You pulled…</small><b id="pT"></b><span id="pA"></span></div>
+  </section>
+
+<style>
+.list{padding:16px 10px 10px}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding:0 6px 12px;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{flex:none;padding:9px 14px;border-radius:99px;font-size:14px;font-weight:700;color:var(--mist);background:rgba(0,0,0,.2);border:1px solid var(--line)}
+.tab[aria-selected=true]{background:var(--snow);color:var(--pine);border-color:var(--snow)}
+.lhead{display:flex;justify-content:space-between;align-items:baseline;padding:0 8px 8px;color:var(--mist);font-size:13px}
+.lhead input{background:rgba(0,0,0,.25);border:1px solid var(--line);color:var(--snow);border-radius:10px;padding:8px 10px;font:inherit;font-size:16px;width:150px}
+ol{list-style:none;margin:0;padding:0;max-height:520px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--pine3) transparent}
+li{display:grid;grid-template-columns:64px minmax(0,1fr) 40px;gap:12px;align-items:center;padding:7px 8px;border-radius:12px;cursor:pointer}
+li:hover{background:rgba(255,255,255,.05)}
+li.cur{background:rgba(244,197,92,.12);box-shadow:inset 3px 0 0 var(--gold)}
+li img{width:64px;height:36px;object-fit:cover;border-radius:7px;background:var(--pine3)}
+li .t{font-weight:700;font-size:15px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+li .a{font-size:13px;color:var(--mist);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+li.cur .t{color:var(--gold)}
+li .h{width:40px;height:40px;display:grid;place-items:center;border-radius:50%}
+li .h svg{width:18px;height:18px;fill:none;stroke:var(--mist);stroke-width:2}
+li .h.on svg{fill:var(--berry2);stroke:var(--berry2)}
+.empty{padding:24px 12px;text-align:center;color:var(--mist)}
+.eq{display:inline-flex;gap:2px;align-items:flex-end;height:12px;margin-right:6px;vertical-align:-1px}
+.eq i{width:3px;background:var(--gold);animation:eq .9s ease-in-out infinite}
+.eq i:nth-child(2){animation-delay:.2s}.eq i:nth-child(3){animation-delay:.4s}
+.paused .eq i{animation-play-state:paused}
+@keyframes eq{0%,100%{height:3px}50%{height:12px}}
+</style>
+  <section class="card list" aria-label="Stations and song list">
+    <div class="tabs" role="tablist" id="tabs"></div>
+    <div class="lhead"><span id="lcount"></span><input id="q" type="search" placeholder="Find a song…" aria-label="Search songs"></div>
+    <ol id="ol"></ol>
+  </section>
+</aside>
+</div>
+
+<style>
+.foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;margin-top:26px;color:var(--mist);font-size:14px}
+.keys kbd{display:inline-block;min-width:22px;text-align:center;padding:1px 6px;border-radius:6px;background:rgba(0,0,0,.3);border:1px solid var(--line);font:600 12px/1.6 "Nunito Sans",sans-serif;color:var(--snow)}
+.toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,calc(100% + 40px));visibility:hidden;background:var(--snow);color:var(--pine);font-weight:700;padding:12px 18px;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.4);transition:transform .3s,visibility .3s;z-index:5;max-width:calc(100% - 32px)}
+.toast.show{transform:translate(-50%,0);visibility:visible}
+</style>
+<div class="foot">
+  <span class="keys">Shortcuts: <kbd>Space</kbd> play/pause · <kbd>N</kbd> next · <kbd>P</kbd> previous · <kbd>G</kbd> open the gift · <kbd>S</kbd> shuffle</span>
+  <span>Songs play from the artists' official YouTube uploads.</span>
+</div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+{
+const S=[
+ {id:"aAkMkVFwAoo",t:"All I Want for Christmas Is You",a:"Mariah Carey",y:1994,st:"pop"},
+ {id:"E8gmARGvPlI",t:"Last Christmas",a:"Wham!",y:1984,st:"pop"},
+ {id:"nlR0MkrRklg",t:"Santa Tell Me",a:"Ariana Grande",y:2014,st:"pop"},
+ {id:"LUjn3RpkcKY",t:"Mistletoe",a:"Justin Bieber",y:2011,st:"pop"},
+ {id:"EM2Fnp_qnE8",t:"Underneath the Tree",a:"Kelly Clarkson",y:2013,st:"pop"},
+ {id:"mN3rDTAdM2o",t:"Christmas Tree Farm",a:"Taylor Swift",y:2019,st:"pop"},
+ {id:"gset79KMmt0",t:"Snowman",a:"Sia",y:2017,st:"pop"},
+ {id:"Q_yuO8UNGmY",t:"Merry Christmas",a:"Ed Sheeran & Elton John",y:2021,st:"pop"},
+ {id:"QJ5DOWPGxwg",t:"It's Beginning to Look a Lot Like Christmas",a:"Michael Bublé",y:2011,st:"pop"},
+ {id:"Dkq3LD-4pmM",t:"Holly Jolly Christmas",a:"Michael Bublé",y:2011,st:"pop"},
+ {id:"N-PyWfVkjZc",t:"Merry Christmas Everyone",a:"Shakin' Stevens",y:1985,st:"pop"},
+ {id:"94Ye-3C1FC8",t:"Wonderful Christmastime",a:"Paul McCartney",y:1979,st:"pop"},
+ {id:"yN4Uu0OlmTg",t:"Happy Xmas (War Is Over)",a:"John & Yoko / Plastic Ono Band",y:1971,st:"pop"},
+ {id:"N8NcQzMQN_U",t:"Feliz Navidad",a:"José Feliciano",y:1970,st:"pop"},
+ {id:"1qYz7rfgLWE",t:"Rockin' Around the Christmas Tree",a:"Brenda Lee",y:1958,st:"rock"},
+ {id:"ZnDmmiiFSUU",t:"Jingle Bell Rock",a:"Bobby Helms",y:1957,st:"rock"},
+ {id:"YiadNVhaGwk",t:"Run Rudolph Run",a:"Chuck Berry",y:1958,st:"rock"},
+ {id:"B6WnnZRSKYs",t:"Blue Christmas",a:"Elvis Presley",y:1957,st:"rock"},
+ {id:"DkXIJe8CaIc",t:"Sleigh Ride",a:"The Ronettes",y:1963,st:"rock"},
+ {id:"HseSJqCjlR8",t:"Christmas (Baby Please Come Home)",a:"Darlene Love",y:1963,st:"rock"},
+ {id:"HhiUOCo8LYQ",t:"Santa Claus Is Coming to Town",a:"Jackson 5",y:1970,st:"rock"},
+ {id:"v5ryZdpEHqM",t:"White Christmas",a:"Bing Crosby",y:1942,st:"croon"},
+ {id:"wKhRnZZ0cJI",t:"The Christmas Song",a:"Nat King Cole",y:1961,st:"croon"},
+ {id:"AN_R4pR1hck",t:"It's the Most Wonderful Time of the Year",a:"Andy Williams",y:1963,st:"croon"},
+ {id:"Rnil5LyK_B0",t:"Let It Snow! Let It Snow! Let It Snow!",a:"Dean Martin",y:1959,st:"croon"},
+ {id:"-tJtsKngXJU",t:"Have Yourself a Merry Little Christmas",a:"Frank Sinatra",y:1957,st:"croon"},
+ {id:"P_dI6fVZwd0",t:"A Holly Jolly Christmas",a:"Burl Ives",y:1964,st:"croon"},
+ {id:"HTCFi4l3nkY",t:"Santa Baby",a:"Eartha Kitt",y:1953,st:"croon"},
+ {id:"17vAzrb_8vM",t:"Rudolph the Red-Nosed Reindeer",a:"Gene Autry",y:1949,st:"croon"},
+ {id:"x6zypc_LhnM",t:"Linus and Lucy",a:"Vince Guaraldi Trio",y:1965,st:"inst"},
+ {id:"MHioIlbnS_A",t:"Christmas Eve / Sarajevo 12/24",a:"Trans-Siberian Orchestra",y:1996,st:"inst"},
+ {id:"pWBjl-jPcVM",t:"Wizards in Winter",a:"Trans-Siberian Orchestra",y:2004,st:"inst"},
+ {id:"WSUFzC6_fp8",t:"Carol of the Bells",a:"Pentatonix",y:2012,st:"inst"},
+ {id:"ifCWN5pJGIE",t:"Mary, Did You Know?",a:"Pentatonix",y:2014,st:"inst"},
+ {id:"LRP8d7hhpoQ",t:"Hallelujah",a:"Pentatonix",y:2016,st:"inst"}
+];
+const ST=[["all","Everything"],["pop","Pop hits"],["rock","Rock 'n' roll"],["croon","Classic crooners"],["inst","Choirs & instrumentals"],["fav","My favorites"]];
+const $=s=>document.getElementById(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const load=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const HEART='<svg viewBox="0 0 24 24"><path d="M12 20.5s-7.5-4.6-9.3-9.2C1.5 8 3.6 4.5 7.2 4.5c2 0 3.5 1.1 4.8 2.8 1.3-1.7 2.8-2.8 4.8-2.8 3.6 0 5.7 3.5 4.5 6.8-1.8 4.6-9.3 9.2-9.3 9.2z"/></svg>';
+
+let favs=new Set(load("npr-favs",[]).filter(id=>S.some(s=>s.id===id)));
+let station=load("npr-station","all"); if(!ST.some(x=>x[0]===station))station="all";
+let shuffle=load("npr-shuffle",true), repeat=load("npr-repeat","all"), vol=load("npr-vol",80);
+let queue=[], pos=0, cur=0, playing=false, started=false, player=null, ready=false, pending=null, bag=[], pullBusy=false, history=[], errStreak=0;
+
+/* ---------- lights + countdown ---------- */
+{
+ const cols=["#e0414e","#f4c55c","#5fd39a","#6fb6ff","#ff9ad1"];let g='<path d="M0 8 Q 50 34 100 10 T 200 10 T 300 10 T 400 10 T 500 10 T 600 10 T 700 10 T 800 10 T 900 10 T 1000 10 T 1100 10 T 1200 10" fill="none" stroke="#25463b" stroke-width="2"/>';
+ for(let i=0;i<24;i++){const x=25+i*50,y=24+(i%2?-3:3);g+=`<g class="b"><rect x="${x-3}" y="${y-8}" width="6" height="6" rx="1" fill="#2f4f44"/><ellipse cx="${x}" cy="${y+6}" rx="6" ry="9" fill="${cols[i%5]}"/><ellipse cx="${x}" cy="${y+6}" rx="13" ry="15" fill="${cols[i%5]}" opacity=".18"/></g>`}
+ $("lights").innerHTML=g;
+ const now=new Date(),y=now.getFullYear();let xmas=new Date(y,11,25);
+ const today=new Date(y,now.getMonth(),now.getDate());
+ if(today>xmas)xmas=new Date(y+1,11,25);
+ const d=Math.round((xmas-today)/864e5);
+ if(d===0){$("days").textContent="Today";$("daysLbl").textContent="Merry Christmas!"}
+ else{$("days").textContent=d;$("daysLbl").textContent=d===1?"day until Christmas":"days until Christmas"}
+}
+
+/* ---------- snow ---------- */
+{
+ const c=$("snow"),x=c.getContext("2d");let W,H,F=[];
+ const rm=matchMedia("(prefers-reduced-motion: reduce)").matches;
+ const size=()=>{W=c.width=innerWidth;H=c.height=innerHeight;F=Array.from({length:Math.min(140,Math.round(W*H/12000))},()=>({x:Math.random()*W,y:Math.random()*H,r:Math.random()*2.4+.6,s:Math.random()*.6+.3,d:Math.random()*Math.PI*2}))};
+ const draw=()=>{x.clearRect(0,0,W,H);x.fillStyle="rgba(255,255,255,.75)";for(const f of F){x.beginPath();x.arc(f.x,f.y,f.r,0,7);x.fill();if(!rm){f.y+=f.s;f.d+=.01;f.x+=Math.sin(f.d)*.4;if(f.y>H+4){f.y=-4;f.x=Math.random()*W}}}if(!rm)requestAnimationFrame(draw)};
+ const ro=new ResizeObserver(()=>{size();if(rm)draw()});ro.observe(document.documentElement);size();draw();
+}
+
+/* ---------- helpers ---------- */
+const fmt=t=>{t=Math.max(0,Math.floor(t||0));return Math.floor(t/60)+":"+String(t%60).padStart(2,"0")};
+let tt;const toast=m=>{const e=$("toast");e.textContent=m;e.classList.add("show");clearTimeout(tt);tt=setTimeout(()=>e.classList.remove("show"),2600)};
+const inStation=(i,st)=>st==="all"||(st==="fav"?favs.has(S[i].id):S[i].st===st);
+const shuffled=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+
+function buildQueue(keepCur){
+ let list=S.map((_,i)=>i).filter(i=>inStation(i,station));
+ if(!list.length){queue=[];pos=0;return}
+ if(shuffle){list=shuffled(list);if(keepCur&&list.includes(cur)){list.splice(list.indexOf(cur),1);list.unshift(cur)}}
+ queue=list;pos=Math.max(0,queue.indexOf(cur));
+}
+
+/* ---------- rendering ---------- */
+function renderTabs(){
+ $("tabs").innerHTML=ST.map(([k,l])=>`<button class="tab" role="tab" data-st="${k}" aria-selected="${k===station}">${esc(l)}${k==="fav"&&favs.size?" ("+favs.size+")":""}</button>`).join("");
+}
+function renderList(){
+ const q=$("q").value.trim().toLowerCase();
+ const base=queue.length?queue:S.map((_,i)=>i).filter(i=>inStation(i,station));
+ const rows=base.filter(i=>!q||(S[i].t+" "+S[i].a).toLowerCase().includes(q));
+ $("lcount").textContent=station==="fav"&&!favs.size?"":`${rows.length} song${rows.length===1?"":"s"}${shuffle?" · shuffled":""}`;
+ if(!rows.length){$("ol").innerHTML=`<div class="empty">${station==="fav"&&!favs.size?"Tap the heart on any song to save it here.":"No songs match that."}</div>`;return}
+ $("ol").innerHTML=rows.map(i=>{const s=S[i],c=i===cur&&started;return `<li data-i="${i}" class="${c?"cur":""}${c&&!playing?" paused":""}"><img src="https://i.ytimg.com/vi/${s.id}/mqdefault.jpg" alt="" loading="lazy"><div><div class="t">${c?'<span class="eq"><i></i><i></i><i></i></span>':""}${esc(s.t)}</div><div class="a">${esc(s.a)} · ${s.y}</div></div><button class="h${favs.has(s.id)?" on":""}" data-h="${i}" aria-label="${favs.has(s.id)?"Remove from":"Add to"} favorites">${HEART}</button></li>`}).join("");
+}
+function renderNow(){
+ const s=S[cur];
+ $("title").textContent=s.t;$("artist").textContent=s.a;$("year").textContent=s.y;
+ const f=favs.has(s.id);$("fav").classList.toggle("on",f);$("fav").setAttribute("aria-pressed",f);$("fav").setAttribute("aria-label",f?"Remove from favorites":"Add to favorites");
+ $("ytLink").href="https://www.youtube.com/watch?v="+s.id;
+ const ids=(queue.length?queue:[cur]).slice(0,50).map(i=>S[i].id).join(",");
+ $("ytAll").href="https://www.youtube.com/watch_videos?video_ids="+ids;
+ document.title=(playing?"♪ ":"")+s.t+" · North Pole Radio";
+}
+function renderCtrls(){
+ $("ppIcon").innerHTML=playing?'<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>':'<path d="M8 5v14l11-7z"/>';
+ $("pp").setAttribute("aria-label",playing?"Pause":"Play");
+ $("shuf").classList.toggle("on",shuffle);$("shuf").setAttribute("aria-pressed",shuffle);
+ $("rep").classList.toggle("on",repeat!=="off");$("repOne").hidden=repeat!=="one";
+ $("rep").setAttribute("aria-label",repeat==="off"?"Repeat off":repeat==="one"?"Repeat this song":"Repeat all");
+}
+const renderAll=()=>{renderTabs();renderList();renderNow();renderCtrls()};
+
+/* ---------- playback ---------- */
+function playIdx(i,fromQueue){
+ cur=i;started=true;
+ if(!fromQueue){const p=queue.indexOf(i);if(p>=0)pos=p;else{queue.splice(pos+1,0,i);pos++}}
+ $("cover").classList.add("hide");
+ if(ready){player.loadVideoById(S[i].id)}else pending=S[i].id;
+ history.push(i);if(history.length>60)history.shift();
+ renderAll();
+ const li=$("ol").querySelector(`li[data-i="${i}"]`);if(li)li.scrollIntoView({block:"nearest",behavior:"smooth"});
+}
+function next(auto){
+ if(!queue.length){buildQueue(true);if(!queue.length)return}
+ if(auto&&repeat==="one"){playIdx(cur,true);return}
+ if(pos+1>=queue.length){
+  if(repeat==="off"&&auto){playing=false;renderAll();toast("That's the end of the station");return}
+  const last=queue[queue.length-1];buildQueue(false);
+  if(shuffle&&queue.length>1&&queue[0]===last){queue.push(queue.shift())}
+  pos=0;
+ }else pos++;
+ playIdx(queue[pos],true);
+}
+function prev(){
+ if(ready&&player.getCurrentTime&&player.getCurrentTime()>4){player.seekTo(0,true);return}
+ if(!queue.length)return;
+ pos=pos>0?pos-1:queue.length-1;playIdx(queue[pos],true);
+}
+function toggle(){
+ if(!started){start();return}
+ if(!ready){return}
+ if(playing)player.pauseVideo();else player.playVideo();
+}
+function start(){
+ if(!queue.length){station="all";buildQueue(false)}
+ playIdx(queue[pos]||0,true);
+}
+
+/* ---------- YouTube player ---------- */
+window.onYouTubeIframeAPIReady=()=>{
+ player=new YT.Player("yt",{host:"https://www.youtube-nocookie.com",videoId:S[cur].id,
+  playerVars:{playsinline:1,rel:0,modestbranding:1,iv_load_policy:3,origin:location.origin},
+  events:{
+   onReady:()=>{ready=true;player.setVolume(vol);if(pending){player.loadVideoById(pending);pending=null}},
+   onStateChange:e=>{
+    if(e.data===YT.PlayerState.PLAYING){playing=true;errStreak=0;renderCtrls();renderList();renderNow()}
+    else if(e.data===YT.PlayerState.PAUSED){playing=false;renderCtrls();renderList();renderNow()}
+    else if(e.data===YT.PlayerState.ENDED){next(true)}
+   },
+   onError:e=>{
+    window.__ytErr=(window.__ytErr||[]).concat(e.data);
+    if(!started)return;
+    errStreak++;
+    if(errStreak>=4){playing=false;renderAll();$("coverMsg").textContent="YouTube won't play songs here right now. Try reloading, or use the YouTube links below.";$("cover").classList.remove("hide");started=false;errStreak=0;return}
+    toast(`"${S[cur].t}" won't play here, skipping it`);setTimeout(()=>next(true),900)}
+  }});
+};
+{
+ const s=document.createElement("script");s.src="https://www.youtube.com/iframe_api";
+ s.onerror=()=>{$("coverMsg").textContent="I couldn't reach YouTube's player. Check your connection, or use the YouTube links below.";};
+ document.body.appendChild(s);
+ if(location.protocol==="file:"){$("coverMsg").innerHTML="Heads up: YouTube won't play videos in a file opened straight from your computer. Open this page from a website link instead.";}
+}
+setInterval(()=>{
+ if(!ready||!player.getDuration)return;
+ const d=player.getDuration()||0,t=player.getCurrentTime()||0;
+ if(dragging)return;
+ $("cur").textContent=fmt(t);$("dur").textContent=fmt(d);
+ const p=d?t/d*100:0;$("fill").style.width=p+"%";$("seek").setAttribute("aria-valuenow",Math.round(p));
+},400);
+
+/* ---------- seek ---------- */
+let dragging=false;
+const seekAt=ev=>{const r=$("seek").getBoundingClientRect();const p=Math.min(1,Math.max(0,(ev.clientX-r.left)/r.width));$("fill").style.width=p*100+"%";if(ready&&player.getDuration){$("cur").textContent=fmt(p*player.getDuration())}return p};
+$("seek").addEventListener("pointerdown",ev=>{dragging=true;$("seek").setPointerCapture(ev.pointerId);seekAt(ev)});
+$("seek").addEventListener("pointermove",ev=>{if(dragging)seekAt(ev)});
+$("seek").addEventListener("pointerup",ev=>{if(!dragging)return;dragging=false;const p=seekAt(ev);if(ready&&player.getDuration)player.seekTo(p*player.getDuration(),true)});
+$("seek").addEventListener("keydown",ev=>{if(!ready||!player.getCurrentTime)return;if(ev.key==="ArrowRight"){player.seekTo(player.getCurrentTime()+5,true);ev.preventDefault()}if(ev.key==="ArrowLeft"){player.seekTo(Math.max(0,player.getCurrentTime()-5),true);ev.preventDefault()}});
+
+/* ---------- pull a song ---------- */
+function pull(){
+ if(pullBusy)return;pullBusy=true;
+ if(!bag.length)bag=shuffled(S.map((_,i)=>i).filter(i=>i!==cur));
+ const i=bag.pop();
+ const g=$("gift");g.classList.remove("open");void g.getBBox;g.classList.add("shake");
+ setTimeout(()=>{g.classList.remove("shake");g.classList.add("open");
+  $("pT").textContent=S[i].t;$("pA").textContent=S[i].a+" · "+S[i].y;$("pulled").classList.add("show");
+  setTimeout(()=>playIdx(i,false),500);
+  setTimeout(()=>{$("pulled").classList.remove("show");g.classList.remove("open");pullBusy=false},3200);
+ },1000);
+}
+
+/* ---------- events ---------- */
+$("start").onclick=start;
+$("pp").onclick=toggle;
+$("next").onclick=()=>{if(!started)start();else next(false)};
+$("prev").onclick=()=>{if(!started)start();else prev()};
+$("shuf").onclick=()=>{shuffle=!shuffle;save("npr-shuffle",shuffle);buildQueue(true);renderAll();toast(shuffle?"Shuffle on":"Shuffle off, playing in order")};
+$("rep").onclick=()=>{repeat=repeat==="all"?"one":repeat==="one"?"off":"all";save("npr-repeat",repeat);renderCtrls();toast(repeat==="all"?"Repeating the station":repeat==="one"?"Repeating this song":"Repeat off")};
+$("vol").value=vol;
+$("vol").oninput=e=>{vol=+e.target.value;save("npr-vol",vol);if(ready)player.setVolume(vol)};
+const flipFav=i=>{const id=S[i].id;if(favs.has(id))favs.delete(id);else{favs.add(id);toast("Saved to My favorites")}save("npr-favs",[...favs]);if(station==="fav"){buildQueue(true)}renderAll()};
+$("fav").onclick=()=>flipFav(cur);
+$("tabs").onclick=e=>{const b=e.target.closest(".tab");if(!b)return;station=b.dataset.st;save("npr-station",station);buildQueue(true);renderAll();
+ if(station==="fav"&&!favs.size)return;
+ if(started&&!inStation(cur,station)&&queue.length){pos=0;playIdx(queue[0],true)}};
+$("ol").onclick=e=>{const h=e.target.closest("[data-h]");if(h){e.stopPropagation();flipFav(+h.dataset.h);return}const li=e.target.closest("li");if(li)playIdx(+li.dataset.i,false)};
+$("q").oninput=renderList;
+$("gift").onclick=pull;$("pullBtn").onclick=pull;
+$("gift").onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();pull()}};
+document.addEventListener("keydown",e=>{
+ if(e.target.matches("input,textarea")||e.metaKey||e.ctrlKey||e.altKey)return;
+ const k=e.key.toLowerCase();
+ if(k===" "&&!e.target.matches("button,[role=button],[role=slider]")){e.preventDefault();toggle()}
+ else if(k==="n")$("next").click();else if(k==="p")$("prev").click();else if(k==="g")pull();else if(k==="s")$("shuf").click();else if(k==="r")$("rep").click();
+});
+
+/* ---------- boot ---------- */
+buildQueue(false);cur=queue[0]??0;pos=0;
+renderAll();
+}
+</script>
+</body>
+</html>
