@@ -14,10 +14,11 @@ function paint(img, x0, y0, x1, y1, f) {
   }
 }
 export const TABLES = { wood: [150, 98, 58], walnut: [86, 56, 36], grey: [92, 94, 98], felt: [40, 110, 70], beige: [196, 178, 150], black: [28, 28, 30] };
-export function table(img, kind = 'wood') {
+export function table(img, kind = 'wood', ox = 0, oy = 0) {
   const base = TABLES[kind], { width: w, height: h, data } = img;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const grain = kind === 'wood' || kind === 'walnut' ? Math.sin(y * 0.35 + Math.sin(x * 0.02) * 3) * 10 : 0;
+    const X = x - ox, Y = y - oy;
+    const grain = kind === 'wood' || kind === 'walnut' ? Math.sin(Y * 0.35 + Math.sin(X * 0.02) * 3) * 10 + Math.sin(X * 0.9 + Y * 0.13) * 4 : (kind === 'beige' ? Math.sin(X * 0.7) * Math.cos(Y * 0.6) * 5 : 0);
     const v = 1 + (x / w - 0.5) * 0.12 - (y / h - 0.5) * 0.08, k = (y * w + x) * 4;
     for (let j = 0; j < 3; j++) data[k + j] = base[j] * v + grain; data[k + 3] = 255;
   }
@@ -60,4 +61,25 @@ export function finish(img, { gain = 1, sigma = 3, blur = false } = {}) {
   const { width: w, height: h, data } = img;
   if (blur) { const src = Uint8ClampedArray.from(data); for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) for (let j = 0; j < 3; j++) { let s = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) s += src[((y + dy) * w + x + dx) * 4 + j]; data[(y * w + x) * 4 + j] = s / 9; } }
   for (let i = 0; i < data.length; i += 4) for (let j = 0; j < 3; j++) data[i + j] = data[i + j] * gain + gauss() * sigma;
+}
+
+// A hand resting on top of the cup, seen from above: palm over the cup, fingers reaching
+// past the rim, arm off the bottom edge. Colour can be made to match the table.
+export function drawHandTop(img, { x, y, r, skin = [214, 160, 128], armTo = null }) {
+  const H = img.height, ax = armTo ? armTo[0] : x + r * 0.6, ay = armTo ? armTo[1] : H + r;
+  const caps = [[x + r * 0.05, y + r * 0.12, ax, ay, r * 0.42]]; // forearm + wrist
+  for (const [dx, len] of [[-0.42, 0.95], [-0.14, 1.08], [0.14, 1.05], [0.4, 0.9]]) caps.push([x + dx * r, y - r * 0.05, x + dx * r * 1.15, y - r * len, r * 0.11]);
+  caps.push([x - r * 0.35, y + r * 0.15, x - r * 0.85, y - r * 0.2, r * 0.13]); // thumb
+  const x0 = Math.min(x - r * 1.2, ax - r), x1 = Math.max(x + r * 1.2, ax + r), y0 = y - r * 1.25, y1 = Math.max(ay, y + r);
+  paint(img, x0, y0, x1, y1, (px, py) => {
+    let d = Math.hypot((px - x) / 1.0, (py - y - r * 0.05) / 0.85) - r * 0.52; // palm
+    for (const [hx, hy, tx, ty, rr] of caps) { const L = Math.hypot(tx - hx, ty - hy) || 1, ux = (tx - hx) / L, uy = (ty - hy) / L, t = Math.max(0, Math.min(L, (px - hx) * ux + (py - hy) * uy)); d = Math.min(d, Math.hypot(px - hx - ux * t, py - hy - uy * t) - rr); }
+    const a = cov(d); return a ? [skin.map(v => v * (0.94 + 0.06 * Math.sin(px * 0.21 + py * 0.17))), a] : null;
+  });
+}
+// 2x2 average: full-res frame -> work frame
+export function half(img) {
+  const w = img.width >> 1, h = img.height >> 1, o = makeImg(w, h), s = img.data, d = o.data, W = img.width;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let j = 0; j < 4; j++) { const k = ((2 * y) * W + 2 * x) * 4 + j; d[(y * w + x) * 4 + j] = j === 3 ? 255 : (s[k] + s[k + 4] + s[k + W * 4] + s[k + W * 4 + 4]) / 4; }
+  return o;
 }

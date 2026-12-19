@@ -22,3 +22,14 @@ Options: `?debug` (live numbers: fps, die size, cup radius, speeds, clacks, odds
 - `node cupped/test/vision.test.mjs`: pip reading 431/432 over 6 table colours, die sizes 34–76 px, rotation, light, blur, noise; black die with white pips 6/6; ≥ 26 px dice reliable. Cup found and tracked on wood/grey/beige with an arm, shadow and exposure drift, worst error 0.06 die widths at 18 die widths/s.
 - Headless Chrome with rendered top-down videos through the real page: gentle round → guessed 5 at 99.6%, read 5 after the lift, scored. Slam round (die tips) → it guessed wrong at first, learned, and by round 4 called it (odds on the real face 3% → 38%). Phone portrait layout, X-ray and settings checked.
 - Not testable here: real cups, dice, lighting, how real dice tip. That's what the learning is for; tune from `?debug`.
+
+## Fix round 1 (2026-12-19, after the first real top-down test)
+Reported: scan wouldn't finish top-down; it looked at everything but the die; covering only worked at an angle.
+- Scan: steadiness now compares 8x8 block averages with exposure correction (camera grain no longer counts as motion); "Scan now" button after 3 s; "your phone is moving" hint.
+- Phone lying flat can flip portrait/landscape (turns the camera feed): detected → automatic rescan + "turn on rotation lock" tip.
+- Table model keeps per-pixel noise; a pixel only counts as "not table" if it differs from the table at its spot and all 8 neighbours (wobble), after a whole-frame shift search (bumps).
+- Table model updates itself: things that stop moving (a cup set aside, the spot a die used to be) fold into the table; the die is protected.
+- Die = only a blob whose pips read, and whose pips are point-symmetric about the die's centre (rejects fingers/cup edges). Up to 4 candidates checked per frame.
+- Cup found and tracked by its rim (outline pixels vote for the centre), so a hand on top that matches the table colour doesn't matter.
+- `?debug` tints what the camera counts as "not table" and shows motion/noise/shift.
+- Tests: `cupped/test/stress.test.mjs` (grain σ8, wobble, bumps, ghost die, skin-tone hand on red/white cups on wood/beige) all pass; hard-case video through the real page called 5 at 99.6%.

@@ -1,7 +1,7 @@
 // CUPPED: slide a cup over a die; the camera tracks the cup, the physics guesses the die.
 import { makeStates, eastFor, PIPS } from './die.js?v=1';
 import { simulate, propagate, topProbs, predict, learn, prior, summary, GRID, gFor } from './physics.js?v=1';
-import { See, Background, foreground, blobs, findDie, readPips, findCup, trackCup } from './see.js?v=1';
+import { See, Background, foreground, blobs, dieCandidates, readPips, findCup, trackCup, blockMeans, motion } from './see.js?v=2';
 import { Sfx, Clacks } from './audio.js?v=1';
 
 const Q = new URLSearchParams(location.search), DEBUG = Q.has('debug');
@@ -31,7 +31,7 @@ const pick = a => a[Math.floor(Math.random() * a.length)];
 
 const G = {
   state: 'intro', t: 0, t0: 0, events: [],
-  stable: 0, prevY: null, bgFrames: 0,
+  stable: 0, prevY: null, prevB: null, stat: null, bgFrames: 0, cands: [], fg: null,
   target: null, readN: 0, readHold: 0, dieSeen: null, dieSize: 0, sizes: [], read: null, big: 0,
   cup: null, coverPrev: null, coverHold: 0,
   traj: [], trail: [], v: [0, 0], lost: 0, still: 0, speed: 0, peak: 0, xr: null, xrT: 0, start: null, R: 3,
@@ -111,6 +111,12 @@ addEventListener('resize', layout); layout();
 // ---------- per camera frame ----------
 function onFrame(dt) {
   const img = see.frame(), w = img.width, h = img.height;
+  // a phone lying flat can flip between portrait and landscape, which turns the camera
+  // picture and makes the saved table useless: start over and say how to stop it
+  if (G.scanDims && see.dims !== G.scanDims && ['place', 'cover', 'shuffle', 'reveal'].includes(G.state)) {
+    toast('The camera view turned. Rescanning. Tip: turn on rotation lock.', '', true);
+    return rescan();
+  }
   switch (G.state) {
     case 'scan': return scan(img, dt);
     case 'place': return place(img, w, h, dt);
@@ -121,55 +127,98 @@ function onFrame(dt) {
 }
 
 function scan(img, dt) {
-  // wait for a steady picture, then learn the empty table
-  const d = img.data; let diff = 0, n = 0; const Y = new Float32Array(Math.ceil(d.length / 64));
-  for (let k = 0, j = 0; k < d.length; k += 64, j++) { Y[j] = d[k] * 0.3 + d[k + 1] * 0.59 + d[k + 2] * 0.11; if (G.prevY) { diff += Math.abs(Y[j] - G.prevY[j]); n++; } }
-  G.prevY = Y; const md = n ? diff / n : 99;
-  G.stable = md < 2.6 ? G.stable + dt : 0;
-  if (G.stable > 0.8) { bg.add(img); G.bgFrames++; }
-  say(G.bgFrames ? 'Scanning the table…' : 'Point the camera down at the table', G.bgFrames ? 'Hold still.' : 'Clear a spot about the size of a sheet of paper, then hold the phone steady.', G.bgFrames ? G.bgFrames / 6 : (G.stable > 0.1 ? G.stable / 0.8 : null));
-  buttons([]);
-  if (G.bgFrames >= 6) { toast('Got the table.', 'eye', true); sfx.lock(); newRound(); }
+  // wait for a steady picture (camera grain and exposure flicker don't count), then learn the empty table
+  const bm = blockMeans(img); G.mv = motion(G.prevB, bm); G.prevB = bm;
+  G.stable = G.mv < 1.2 ? G.stable + dt : 0;
+  if (G.stable > 0.6 || G.forceScan) { if (bg.w && (bg.w !== img.width || bg.h !== img.height)) G.bgFrames = 0; bg.add(img); G.bgFrames++; }
+  const el = G.t - G.t0;
+  if (G.bgFrames) say('Scanning the table…', 'Keep the phone still.', G.bgFrames / 8);
+  else if (el > 4 && G.stable < 0.2) say('Your phone is moving', 'Rest it on something steady, like two stacks of books, camera straight down. Or tap Scan now.');
+  else say('Point the camera straight down at the table', 'Clear a spot about the size of a sheet of paper. Rotation lock on helps.', G.stable > 0.05 ? G.stable / 0.6 : null);
+  buttons(el > 3 && !G.bgFrames ? [{ label: 'Scan now', alt: true, id: 'bScanNow', fn: () => { G.forceScan = true; } }] : []);
+  if (G.bgFrames >= 8) { G.scanDims = see.dims; G.forceScan = false; toast('Got the table.', 'eye', true); sfx.lock(); newRound(); }
+}
+
+// Per-pixel "hasn't changed lately" counter, used to fold things that stopped moving
+// (a cup set aside, the spot a die used to be) into the table picture.
+function updateStatic(c) {
+  const n = c.Y.length;
+  if (!G.stat || G.stat.length !== n) { G.stat = new Uint16Array(n); G.prevY = Float32Array.from(c.Y); return; }
+  for (let i = 0; i < n; i++) { G.stat[i] = Math.abs(c.Y[i] - G.prevY[i]) < 7 ? Math.min(1000, G.stat[i] + 1) : 0; G.prevY[i] = c.Y[i]; }
+}
+function tidyTable(f, B, protect) {
+  if (f.shift.dx || f.shift.dy) return; // camera just got bumped: don't learn from this frame
+  const n = f.mask.length, ids = B.list.length, sum = new Float32Array(ids + 2), cnt = new Float32Array(ids + 2);
+  const idx = new Map(B.list.map((b, k) => [b.id, k]));
+  for (let i = 0; i < n; i++) { const L = B.lab[i]; if (!L) continue; const k = idx.get(L); if (k == null) continue; sum[k] += G.stat[i]; cnt[k]++; }
+  const pick = new Uint8Array(n), frame = f.w * f.h; let any = false;
+  const rule = B.list.map((b, k) => {
+    if (protect && Math.hypot(b.cx - protect.x, b.cy - protect.y) < protect.r) return false;
+    const st = cnt[k] ? sum[k] / cnt[k] : 0;
+    if (b.area > frame * 0.02) return st > 30;     // big thing that stopped moving (cup set aside, a bag)
+    return st > 75;                                 // small thing that never read as a die (old die spot, crumbs)
+  });
+  for (let i = 0; i < n; i++) {
+    const L = B.lab[i];
+    if (L) { const k = idx.get(L); if (k != null && rule[k]) { pick[i] = 1; any = true; } }
+    else if (G.stat[i] > 15) pick[i] = 1;          // plain table: follow slow lighting changes
+  }
+  bg.absorb(f.c, pick, 0.25);
+  return any;
+}
+// the most die-like blobs, checked by actually reading pips; returns the first real die
+function findRealDie(B, w, h, near) {
+  const cands = dieCandidates(B.list, { maxArea: w * h * 0.03, near, size: G.dieSize || null });
+  G.cands = cands.slice(0, 4);
+  for (const d of G.cands) {
+    const half = Math.max(d.bw, d.bh) * 1.05 + 2, r = readPips(see.crop(d.cx, d.cy, half, 112));
+    if (r.ok) return { d, r, half };
+  }
+  return null;
 }
 
 function newRound() {
   const t = 1 + Math.floor(Math.random() * 6), sides = [1, 2, 3, 4, 5, 6].filter(v => v !== t && v !== 7 - t), n = sides[Math.floor(Math.random() * 4)];
   G.target = window.__cuppedForce || { t, n, e: eastFor(t, n, CFG.chir || 1) };
-  Object.assign(G, { readN: 0, readHold: 0, sizes: [], read: null, dieSeen: null, big: 0, cup: null, coverPrev: null, coverHold: 0, traj: [], trail: [], lost: 0, still: 0, peak: 0, xr: null, pred: null, guess: 0, landed: 0, liftN: 0, liftHold: 0 });
+  Object.assign(G, { readN: 0, readHold: 0, sizes: [], read: null, dieSeen: null, cands: [], big: 0, cup: null, coverPrev: null, coverHold: 0, traj: [], trail: [], lost: 0, still: 0, peak: 0, xr: null, pred: null, guess: 0, landed: 0, liftN: 0, liftHold: 0 });
   scoreUI(); setState('place');
 }
 
 function place(img, w, h, dt) {
-  const fg = foreground(img, bg);
+  const fg = foreground(img, bg); G.fg = fg;
+  updateStatic(fg.c);
   const B = blobs(fg.mask, w, h, 6);
   const area = B.list.reduce((s, b) => s + b.area, 0);
-  // most of the frame changed: the camera moved since the scan
-  G.big = area > w * h * 0.4 ? G.big + dt : 0;
-  if (G.big > 2.5) { toast('The camera moved. Rescanning.', '', true); return rescan(); }
-  const hand = B.list.some(b => b.area > w * h * 0.03);
-  const d = findDie(B.list, { maxArea: w * h * 0.03 });
+  // most of the frame changed for a while: the camera moved since the scan
+  G.big = area > w * h * 0.45 ? G.big + dt : 0;
+  if (G.big > 3) { toast('The camera moved. Rescanning.', '', true); return rescan(); }
   const o = G.target, exact = !!CFG.exact;
   extra(exact ? netHTML(o) : '', 'net' + exact + o.t + o.n);
-  G.read = null; G.dieSeen = d;
-  if (d) {
-    const half = Math.max(d.bw, d.bh) * 1.05 + 2, r = readPips(see.crop(d.cx, d.cy, half, 112));
-    if (r.ok) {
-      G.read = { ...r, d, half };
-      if (r.n === G.readN) G.readHold += dt; else { G.readN = r.n; G.readHold = 0; G.sizes = []; }
-      G.sizes.push(r.die.size * 2 * half / 112);
-    } else G.readHold = 0;
+  const found = findRealDie(B, w, h, G.lastDie);
+  G.read = found ? { ...found.r, d: found.d, half: found.half } : null;
+  G.dieSeen = found ? found.d : null;
+  if (found) {
+    G.lastDie = [found.d.cx, found.d.cy];
+    if (found.r.n === G.readN) G.readHold += dt; else { G.readN = found.r.n; G.readHold = 0; G.sizes = []; }
+    G.sizes.push(found.r.die.size * 2 * found.half / 112);
   } else G.readHold = 0;
-  const top = exact ? `Put the die down with ${o.t} on top and ${o.n} facing the top of your phone` : 'Put the die down on the table';
-  if (!d) say(exact ? `Put the die down: ${o.t} on top, ${o.n} toward the top of the phone` : 'Put the die down on the table', exact ? 'Copy the layout below and line it up square with the screen.' : 'Any way up. Keep it in view.');
+  // a big blob that is still moving = a hand in the way
+  const sum = {}, cnt = {};
+  for (let i = 0; i < B.lab.length; i += 3) { const L = B.lab[i]; if (L) { sum[L] = (sum[L] || 0) + G.stat[i]; cnt[L] = (cnt[L] || 0) + 1; } }
+  const hand = B.list.some(b => b.area > w * h * 0.03 && (sum[b.id] || 0) / (cnt[b.id] || 1) < 15);
+  tidyTable(fg, B, found ? { x: found.d.cx, y: found.d.cy, r: Math.max(found.d.bw, found.d.bh) * 1.6 } : null);
+  const lost = G.t - G.t0 > 7 && !found;
+  if (!found && G.cands.length && lost) say('I can’t read the die', 'Make sure it stands out from the table, has clear dots, and is lit well.');
+  else if (!found) say(exact ? `Put the die down: ${o.t} on top, ${o.n} toward the top of the phone` : 'Put the die down on the table', lost ? 'Can’t find it? The die should stand out from the table, and the phone mustn’t move.' : exact ? 'Copy the layout below and line it up square with the screen.' : 'Any way up. Keep it in view.');
   else if (hand) say('Move your hand away', 'So I can see the die on its own.');
-  else if (!G.read) say('I can see the die but not its dots', 'More light helps, or tap the button if it’s placed right.');
   else if (exact && G.read.n !== o.t) say(`That’s a ${G.read.n} on top`, `I need ${o.t} on top, with ${o.n} facing the top of the phone.`);
   else say(exact ? `${o.t} on top. Nice.` : `A ${G.read.n} on top.`, exact ? `Make sure ${o.n} faces the top of the phone. Hold on…` : 'Hold on…', G.readHold / 0.6);
-  buttons(d && G.t - G.t0 > 5 ? [{ label: 'It’s set up right', alt: true, id: 'bManual', fn: () => lockDie(true) }] : []);
-  if (G.read && !hand && G.readHold >= 0.6 && (!exact || G.read.n === o.t)) lockDie(false);
+  const cand = G.cands[0];
+  buttons((found || cand) && G.t - G.t0 > 5 ? [{ label: 'It’s set up right', alt: true, id: 'bManual', fn: () => lockDie(true) }] : []);
+  if (found && !hand && G.readHold >= 0.6 && (!exact || G.read.n === o.t)) lockDie(false);
 }
 function lockDie(manual) {
-  const d = G.dieSeen; if (!d) return;
+  const d = G.dieSeen || (G.cands && G.cands[0]); if (!d) return; G.dieSeen = d;
   G.dieSize = G.sizes.length ? G.sizes.slice(-8).reduce((a, b) => a + b, 0) / Math.min(8, G.sizes.length) : Math.sqrt(d.area);
   if (manual && !G.sizes.length) G.dieSize = Math.max(d.bw, d.bh) * 0.92;
   G.dieAt = [d.cx, d.cy];
@@ -188,12 +237,13 @@ function lockDie(manual) {
 }
 
 function cover(img, w, h, dt) {
-  const fg = foreground(img, bg);
+  const fg = foreground(img, bg); G.fg = fg;
   const c = findCup(fg.mask, w, h, G.dieAt, G.dieSize);
-  const okCup = c && c.r > G.dieSize * 2 && c.fill > 0.9;
+  const okCup = c && c.ok && c.r > G.dieSize * 1.8;
   if (okCup && G.coverPrev && Math.hypot(c.x - G.coverPrev.x, c.y - G.coverPrev.y) < 3 && Math.abs(c.r - G.coverPrev.r) < c.r * 0.12) G.coverHold += dt; else G.coverHold = 0;
   G.coverPrev = okCup ? c : null;
-  say(okCup ? 'Hold it there…' : 'Cover it with the cup', okCup ? 'Keep your hand on the cup.' : 'Put the cup straight down over the die, centred. Keep your hand on it.', okCup ? G.coverHold / 0.5 : null);
+  const long = G.t - G.t0 > 8 && !okCup;
+  say(okCup ? 'Hold it there…' : 'Cover it with the cup', okCup ? 'Keep your hand on the cup.' : long ? 'I can’t see the cup’s edge. Use a cup that’s a different colour from the table.' : 'Put the cup straight down over the die, centred. Keep your hand on it.', okCup ? G.coverHold / 0.5 : null);
   buttons([]);
   if (G.coverHold >= 0.5) {
     G.cup = { x: c.x, y: c.y, r: c.r }; G.R = c.r / G.dieSize; G.v = [0, 0];
@@ -204,9 +254,9 @@ function cover(img, w, h, dt) {
 }
 
 function shuffle(img, w, h, dt) {
-  const fg = foreground(img, bg), c = G.cup;
+  const fg = foreground(img, bg), c = G.cup; G.fg = fg;
   const r = trackCup(fg.mask, w, h, [c.x + G.v[0], c.y + G.v[1]], c.r);
-  if (r.fill < 0.6) { G.lost += dt; } else {
+  if (r.cov < 0.25) { G.lost += dt; } else {
     G.lost = 0;
     G.v = [(r.x - c.x) * 0.7 + G.v[0] * 0.3, (r.y - c.y) * 0.7 + G.v[1] * 0.3]; c.x = r.x; c.y = r.y;
     if (see.frameT > G.traj[G.traj.length - 1].t) G.traj.push({ t: see.frameT, x: c.x / G.dieSize, y: c.y / G.dieSize });
@@ -265,16 +315,13 @@ function think() {
 
 function lift(img, w, h, dt) {
   // the die shows up again once the cup is lifted away
-  const fg = foreground(img, bg), B = blobs(fg.mask, w, h, 6);
-  const d = findDie(B.list, { size: G.dieSize, near: [G.cup.x, G.cup.y], maxArea: G.dieSize * G.dieSize * 4 });
-  G.liftSeen = null;
-  if (d && Math.hypot(d.cx - G.cup.x, d.cy - G.cup.y) < G.cup.r * 2.2) {
-    const half = Math.max(d.bw, d.bh) * 1.05 + 2, r = readPips(see.crop(d.cx, d.cy, half, 112));
-    if (r.ok) {
-      G.liftSeen = { ...r, d, half };
-      if (r.n === G.liftN) G.liftHold += dt; else { G.liftN = r.n; G.liftHold = 0; }
-      if (G.liftHold >= 0.6) finish(r.n, 'seen');
-    } else G.liftHold = 0;
+  const fg = foreground(img, bg), B = blobs(fg.mask, w, h, 6); G.fg = fg;
+  B.list = B.list.filter(b => Math.hypot(b.cx - G.cup.x, b.cy - G.cup.y) < G.cup.r * 2.2);
+  const found = findRealDie(B, w, h, [G.cup.x, G.cup.y]);
+  G.liftSeen = found ? { ...found.r, d: found.d, half: found.half } : null;
+  if (found) {
+    if (found.r.n === G.liftN) G.liftHold += dt; else { G.liftN = found.r.n; G.liftHold = 0; }
+    if (G.liftHold >= 0.6) finish(found.r.n, 'seen');
   } else G.liftHold = 0;
 }
 
@@ -329,7 +376,7 @@ function logic(dt) {
   }
 }
 function setHand(c) { CFG.chir = c; S24 = makeStates(c); save(); rescan(); }
-function rescan() { bg.reset(); G.bgFrames = 0; G.stable = 0; G.prevY = null; setState('scan'); }
+function rescan() { bg.reset(); Object.assign(G, { bgFrames: 0, stable: 0, prevB: null, stat: null, prevY: null, scanDims: null, forceScan: false, lastDie: null }); setState('scan'); }
 
 // ---------- drawing ----------
 function ringAt(p, r, col, w, dash) { cx.save(); cx.strokeStyle = col; cx.lineWidth = w; if (dash) cx.setLineDash(dash); cx.beginPath(); cx.arc(p.x, p.y, r, 0, Math.PI * 2); cx.stroke(); cx.restore(); }
@@ -347,6 +394,8 @@ function draw(t) {
     cx.restore(); cx.fillStyle = vignette; cx.fillRect(0, 0, V.W, V.H);
   }
   const st = G.state;
+  if (DEBUG && G.fg && G.fg.mask) drawMask(G.fg);
+  if (DEBUG && st === 'place') for (const c of G.cands || []) ringAt(toScr(c.cx, c.cy), lenScr(Math.max(c.bw, c.bh)) * 0.8, 'rgba(255,255,255,.5)', 1.5, [3, 4]);
   if (st === 'place' && G.dieSeen) {
     const d = G.dieSeen, p = toScr(d.cx, d.cy), r = lenScr(Math.max(d.bw, d.bh)) * 0.85;
     const good = G.read && (!CFG.exact || G.read.n === G.target.t);
@@ -380,6 +429,16 @@ function draw(t) {
     G.confetti = G.confetti.filter(c => c.y < V.H + 40);
   }
 }
+// ?debug: tint what the camera counts as "not table"
+let maskCv = null;
+function drawMask(f) {
+  if (!maskCv) maskCv = document.createElement('canvas');
+  if (maskCv.width !== f.w || maskCv.height !== f.h) { maskCv.width = f.w; maskCv.height = f.h; }
+  const mx = maskCv.getContext('2d'), im = mx.createImageData(f.w, f.h);
+  for (let i = 0; i < f.mask.length; i++) if (f.mask[i]) { const k = i * 4; im.data[k] = 67; im.data[k + 1] = 228; im.data[k + 2] = 255; im.data[k + 3] = 90; }
+  mx.putImageData(im, 0, 0);
+  cx.save(); cx.imageSmoothingEnabled = false; cx.drawImage(maskCv, V.ox, V.oy, V.dw, V.dh); cx.restore();
+}
 function burst() {
   const cols = [COL.gold, COL.cream, COL.eye, COL.cup];
   for (let i = 0; i < 140; i++) G.confetti.push({ x: V.W / 2 + (Math.random() - 0.5) * V.W * 0.3, y: V.H * 0.4, vx: (Math.random() - 0.5) * 900, vy: -300 - Math.random() * 700, r: Math.random() * 6, vr: (Math.random() - 0.5) * 14, s: 4 + Math.random() * 6, c: cols[i % 4] });
@@ -390,7 +449,7 @@ let dbgT = 0, fpsN = 0, fpsT = 0, fps = 0;
 function debug(t) {
   if (!DEBUG || t - dbgT < 0.2) return; dbgT = t;
   const sm = summary(W8, CFG.dieMM);
-  $('debugBox').textContent = `${see.vw}x${see.vh} ${see.mirror ? 'mirrored ' : ''}· ${fps.toFixed(0)} fps · state ${G.state}\n` +
+  $('debugBox').textContent = `${see.vw}x${see.vh} ${see.mirror ? 'mirrored ' : ''}· ${fps.toFixed(0)} fps · state ${G.state} · motion ${(G.mv || 0).toFixed(2)} · noise ${bg.ready ? bg.noise.toFixed(1) : '–'}${G.fg ? ` · shift ${G.fg.shift.dx},${G.fg.shift.dy}` : ''}\n` +
     `die ${G.dieSize.toFixed(1)}px · cup R ${G.R.toFixed(2)} dies · speed ${G.speed.toFixed(1)} peak ${G.peak.toFixed(1)} die/s\n` +
     `read ${G.read ? G.read.n : '–'} lift ${G.liftSeen ? G.liftSeen.n : '–'} · clacks ${clacks?.on ? clacks.count + ' lvl ' + (clacks.level || 0).toFixed(3) : 'off'}\n` +
     `brain: tips ~${sm.tipCm.toFixed(0)} cm/s · toward ${(sm.dir.toward * 100) | 0}% away ${(sm.dir.away * 100) | 0}% any ${(sm.dir.any * 100) | 0}% · rounds ${CFG.rounds}` +
