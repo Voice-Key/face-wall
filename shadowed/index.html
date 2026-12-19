@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Shadowed</title>
+<meta name="description" content="Plug your phone into a projector and it casts a second shadow of you on the wall. It copies every move, until it doesn't.">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Shadowed">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Ultra&family=DM+Sans:opsz,wght@9..40,400;9..40,600;9..40,800&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#08070f;--night:#17132e;--night2:#0a0816;--cream:#f6efe2;--lamp:#ffd36b;--dim:#c9c1d9;--eye:#43e4ff;--line:rgba(246,239,226,.18)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#000;color:var(--cream);font:17px/1.45 "DM Sans",system-ui,sans-serif;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+.hide{display:none!important}
+button{font:800 16px "DM Sans",sans-serif;min-height:46px;padding:0 20px;border-radius:999px;border:0;cursor:pointer;background:var(--lamp);color:var(--ink)}
+button.alt{background:rgba(255,255,255,.08);color:var(--cream);border:2px solid var(--line)}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid var(--eye);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+
+#vid{position:fixed;width:2px;height:2px;opacity:0;pointer-events:none}
+#cv{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:pointer}
+body.moving #cv{cursor:move}
+
+/* intro */
+#intro{position:fixed;inset:0;z-index:10;overflow:auto;-webkit-user-select:text;user-select:text;background:
+  radial-gradient(ellipse at 50% 0%,rgba(255,211,107,.16),transparent 55%),
+  radial-gradient(ellipse at 50% 20%,#241d4a,var(--night) 45%,var(--night2));
+  padding:calc(18px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left))}
+#intro .wrap{max-width:720px;margin:0 auto;min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:6px}
+.games{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:min(560px,100%);margin:0 0 8px}
+.games a{display:block;padding:9px 8px;border-radius:16px;text-decoration:none;color:var(--cream);background:rgba(0,0,0,.28);border:2px solid var(--line);font:400 18px/1.1 Ultra,serif;text-align:center}
+.games a small{display:block;margin-top:3px;font:600 12.5px "DM Sans",sans-serif;color:var(--dim)}
+.games a.on{background:var(--cream);color:var(--ink);border-color:var(--cream)}.games a.on small{color:var(--ink);opacity:.75}
+#art{width:min(400px,88vw);height:auto;display:block;filter:drop-shadow(0 14px 24px rgba(0,0,0,.5))}
+#intro h1{margin:0;font:400 clamp(56px,14vw,104px)/.9 Ultra,serif;text-shadow:0 6px 0 #000,0 16px 40px rgba(0,0,0,.6)}
+.tag{margin:6px 0 12px;font-size:clamp(17px,2.6vw,20px);max-width:31em}
+.pick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;width:100%;margin:2px 0 10px}
+.pick button{display:block;height:auto;min-height:0;padding:14px 14px 12px;border-radius:20px;text-align:left;background:rgba(0,0,0,.3);color:var(--cream);border:2px solid var(--line);font-weight:600;font-size:15px;line-height:1.35}
+.pick button b{display:block;font:400 22px/1.1 Ultra,serif;margin-bottom:4px}
+.pick button[aria-pressed=true]{background:var(--cream);color:var(--ink);border-color:var(--cream)}
+.camrow{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;margin:0 0 12px;font-weight:600;color:var(--dim);font-size:15px}
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+.seg button{min-height:40px;padding:0 14px;font-size:14.5px}
+.seg button[aria-pressed=false]{background:rgba(255,255,255,.08);color:var(--cream);border:2px solid var(--line)}
+.seg button[aria-pressed=true]{border:2px solid var(--lamp)}
+#go{min-height:58px;font-size:20px;padding:0 44px;box-shadow:0 8px 0 #a37a12,0 14px 30px rgba(0,0,0,.35)}
+#go:active{transform:translateY(4px);box-shadow:0 4px 0 #a37a12}
+#demo{margin-top:12px;background:none;color:var(--dim);text-decoration:underline;min-height:36px;font-weight:600;font-size:15px}
+.setup{margin:14px 0 0;padding:14px 18px;border-radius:18px;background:rgba(0,0,0,.3);text-align:left;font-size:14.5px;color:var(--dim);max-width:38em}
+.setup b{color:var(--cream)}.setup ol{margin:6px 0 8px;padding-left:20px}.setup li{margin:3px 0}
+.setup .trick{border-top:1px solid var(--line);padding-top:8px;margin-top:6px}
+#status{min-height:1.4em;margin:8px 0 0;font-weight:600;color:var(--eye)}
+@media(max-width:520px){.pick{grid-template-columns:1fr}.games{gap:6px}.games a{font-size:15px;padding:8px 4px}.games a small{font-size:12px}}
+
+/* controls (projected too, so they stay compact and dark) */
+#panel{position:fixed;z-index:8;background:rgba(10,8,22,.94);border:2px solid var(--line);overflow:auto;-webkit-overflow-scrolling:touch;
+  right:calc(10px + env(safe-area-inset-right));top:calc(10px + env(safe-area-inset-top));bottom:calc(10px + env(safe-area-inset-bottom));width:min(390px,calc(100vw - 20px));border-radius:22px;padding:14px 16px}
+@media (orientation:portrait){#panel{left:10px;right:10px;top:auto;width:auto;max-height:68vh;bottom:calc(10px + env(safe-area-inset-bottom))}}
+#panel h2{margin:0 0 4px;font:400 26px/1 Ultra,serif;display:flex;justify-content:space-between;align-items:center}
+#panel h2 button{min-height:36px;padding:0 14px;font-size:14px}
+.row{padding:9px 0;border-top:1px solid var(--line)}
+.row>span{display:block;font-weight:800;font-size:14px;color:var(--dim);margin-bottom:6px;letter-spacing:.02em}
+.row small{display:block;color:var(--dim);font-size:13px;margin-top:5px}
+#tricks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+#tricks button{min-height:38px;padding:0 6px;font-size:13.5px;border-radius:12px;background:rgba(255,211,107,.14);color:var(--cream);border:2px solid rgba(255,211,107,.35)}
+#tricks button:active{background:var(--lamp);color:var(--ink)}
+.btns{display:flex;gap:6px;flex-wrap:wrap}.btns button{min-height:40px;padding:0 14px;font-size:14.5px}
+.btns button[aria-pressed=true]{border-color:var(--eye);color:var(--eye)}
+.sl{display:grid;grid-template-columns:96px 1fr;align-items:center;gap:6px 10px;font-size:14px;font-weight:600}
+.sl input{width:100%;accent-color:var(--lamp);height:30px}
+
+#moveBar{position:fixed;z-index:8;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;gap:10px;align-items:center;background:rgba(10,8,22,.92);border:2px solid var(--lamp);border-radius:999px;padding:6px 6px 6px 18px;font-weight:700;font-size:15px;white-space:nowrap;max-width:calc(100vw - 20px)}
+@media(max-width:520px){#moveBar .long{display:none}#moveBar{padding-left:14px;gap:8px}}
+#moveBar .mb{display:flex;gap:6px}#moveBar .short{display:none}@media(max-width:520px){#moveBar .short{display:inline}}#moveBar button{min-height:38px;padding:0 14px;font-size:14px}
+#hint{position:fixed;z-index:6;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);pointer-events:none;background:rgba(10,8,22,.82);color:var(--cream);border-radius:999px;padding:8px 18px;font-weight:700;font-size:15px;text-align:center;max-width:calc(100vw - 30px);transition:opacity .4s}
+#toast{position:fixed;z-index:9;left:50%;top:calc(14px + env(safe-area-inset-top));transform:translate(-50%,-12px);opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;background:var(--cream);color:var(--ink);font-weight:800;font-size:16px;padding:8px 18px;border-radius:999px;max-width:calc(100vw - 30px);text-align:center}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+#err{position:fixed;inset:0;z-index:20;display:grid;place-content:center;gap:12px;text-align:center;padding:24px;background:var(--night2)}
+#err h2{margin:0;font:400 34px/1.1 Ultra,serif}#err p{margin:0 auto;max-width:30em;color:var(--dim)}
+#debugBox{position:fixed;left:8px;top:calc(8px + env(safe-area-inset-top));z-index:7;margin:0;padding:8px 10px;background:rgba(0,0,0,.7);color:#bff;font:12px/1.35 ui-monospace,Menlo,monospace;border-radius:8px;pointer-events:none;white-space:pre}
+</style>
+</head>
+<body>
+<video id="vid" playsinline muted autoplay></video>
+<canvas id="cv" aria-label="The projected wall with your shadow"></canvas>
+
+<section id="intro">
+  <div class="wrap">
+    <nav class="games" aria-label="Choose a game"><a href="../palmed/">Palmed<small>Which hand is it in?</small></a><a href="../cupped/">Cupped<small>What did the die land on?</small></a><a href="../shadowed/" class="on" aria-current="page">Shadowed<small>Your shadow has a mind</small></a></nav>
+    <svg id="art" viewBox="0 0 360 206" role="img" aria-label="A person standing in front of a projected wall. Their shadow is behind them, and a second shadow beside it is waving on its own.">
+      <defs>
+        <radialGradient id="lit" cx="58%" cy="42%" r="72%"><stop offset="0" stop-color="#fff8e6"/><stop offset=".65" stop-color="#f5e6c4"/><stop offset="1" stop-color="#cbb68e"/></radialGradient>
+        <linearGradient id="beam" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#fff2c2" stop-opacity=".5"/><stop offset=".6" stop-color="#fff2c2" stop-opacity=".06"/><stop offset="1" stop-color="#fff2c2" stop-opacity="0"/></linearGradient>
+      </defs>
+      <rect x="18" y="6" width="324" height="174" rx="14" fill="url(#lit)"/>
+      <rect x="10" y="176" width="340" height="28" rx="8" fill="#231e3c"/>
+      <g fill="#3b344a" stroke="#3b344a" stroke-linecap="round" opacity=".5">
+        <circle cx="150" cy="66" r="10"/><path d="M139 79h22l3 44h-28z"/>
+        <path d="M141 83l-9 24 1 20M159 83l9 24-1 20" stroke-width="8" fill="none"/>
+        <path d="M143 121l-3 54M157 121l3 54" stroke-width="10" fill="none"/>
+      </g>
+      <g fill="#07060c" stroke="#07060c" stroke-linecap="round">
+        <circle cx="262" cy="64" r="11"/><path d="M250 78h24l3 46h-30z"/>
+        <path d="M252 83l-18-22 3-23" stroke-width="9" fill="none"/>
+        <path d="M272 83l10 24-2 19" stroke-width="8.5" fill="none"/>
+        <path d="M254 122l-9 54M270 122l13 54" stroke-width="11" fill="none"/>
+      </g>
+      <path d="M227 34q-6 6 0 12M220 30q-9 10 0 20" stroke="#07060c" stroke-width="2.6" fill="none" stroke-linecap="round" opacity=".55"/>
+      <g fill="#0f1240" stroke="#0f1240" stroke-linecap="round">
+        <circle cx="120" cy="82" r="13"/><path d="M106 98h28l4 56h-36z"/>
+        <path d="M108 103l-10 30 1 24M132 103l10 30-1 24" stroke-width="10" fill="none"/>
+        <path d="M111 152l-3 46M129 152l3 46" stroke-width="13" fill="none"/>
+      </g>
+      <path d="M122 70a13 13 0 0 1 11 9" stroke="#fff2c2" stroke-width="2.5" fill="none" opacity=".5" stroke-linecap="round"/>
+      <polygon points="34,196 342,6 342,180" fill="url(#beam)"/>
+      <g><rect x="16" y="186" width="40" height="18" rx="5" fill="#2e2a4a" stroke="#07060c" stroke-width="3"/><circle cx="46" cy="195" r="5.5" fill="#fff2c2" stroke="#07060c" stroke-width="2.5"/></g>
+    </svg>
+    <h1>Shadowed</h1>
+    <p class="tag">Plug your phone into a projector and it casts a second shadow of you on the wall. It copies every move. Until it doesn't.</p>
+    <div class="pick" role="group" aria-label="Mode">
+      <button data-mode="rebel" aria-pressed="true"><b>Rebel</b>Copies you, then does its own thing: sneaks off, waves at you, freezes, grows huge, dances, escapes.</button>
+      <button data-mode="copy" aria-pressed="false"><b>Copycat</b>Copies every move perfectly. You can still make it do tricks from the controls.</button>
+    </div>
+    <div class="camrow"><span>Camera:</span><div class="seg" id="camSeg"><button data-v="environment">Back (by the projector)</button><button data-v="user">Front</button></div></div>
+    <button id="go">Start</button>
+    <button id="demo">Preview without a camera</button>
+    <p id="status" role="status"></p>
+    <div class="setup">
+      <b>Setup</b>
+      <ol>
+        <li><b>Plug or mirror</b> your phone to the projector, open this page, and turn the phone sideways. (Share &gt; Add to Home Screen opens it without Safari's bars.)</li>
+        <li><b>Put the phone next to the projector</b> with the back camera pointing at the wall, so it sees you from head to feet. The projector's light lights you up for the camera.</li>
+        <li><b>Stand between the projector and the wall.</b> Tap the screen for controls, then use <b>Move &amp; size</b> to put the shadow where you want it. Lined up on top of your real shadow, they look like one.</li>
+      </ol>
+      <div class="trick"><b>Full Peter Pan effect:</b> keep your body out of the projector's light (put the projector up high so the beam goes over you, or stand off to the side of it). Then the only shadow on the wall is the fake one, so when it walks off or waves at you, it looks like your own shadow came alive.</div>
+    </div>
+  </div>
+</section>
+
+<section id="panel" class="hide" aria-label="Controls">
+  <h2>Shadowed <button id="bClose" class="alt">Hide</button></h2>
+  <div class="row"><span>MODE</span><div class="seg" data-k="mode"><button data-v="rebel">Rebel</button><button data-v="copy">Copycat</button></div></div>
+  <div class="row" id="rowMis"><span>MISCHIEF</span><div class="seg" data-k="mischief"><button data-v="chill">Chill</button><button data-v="normal">Normal</button><button data-v="chaos">Chaos</button></div><small>Stand still too long and it gets bored, so it acts up sooner.</small></div>
+  <div class="row"><span>MAKE IT…</span><div id="tricks"></div></div>
+  <div class="row"><span>SHADOW</span><div class="btns"><button id="bMove" class="alt">Move &amp; size</button><button id="bFlip" class="alt" aria-pressed="false">Flip</button><button id="bReset" class="alt">Reset</button></div></div>
+  <div class="row"><span>LIGHT</span><div class="seg" data-k="light"><button data-v="white">White</button><button data-v="warm">Warm lamp</button><button data-v="spot">Spotlight</button></div></div>
+  <div class="row sl">
+    <label for="rBright">Brightness</label><input id="rBright" type="range" min="0.3" max="1" step="0.05">
+    <label for="rDark">Darkness</label><input id="rDark" type="range" min="0.3" max="1" step="0.05">
+    <label for="rSoft">Soft edges</label><input id="rSoft" type="range" min="1.5" max="6" step="0.5">
+  </div>
+  <div class="row"><span>PEOPLE</span><div class="seg" data-k="people"><button data-v="1">1</button><button data-v="2">2</button></div><small>2 gives a friend their own shadow. Keep the camera off the wall's shadows so it doesn't mistake one for a person.</small></div>
+  <div class="row"><div class="btns"><button id="bCam" class="alt">Switch camera</button><button id="bPrev" class="alt" aria-pressed="false">Show camera</button><button id="bSnd" class="alt" aria-pressed="true">Sound</button><button id="bFull" class="alt">Full screen</button><button id="bMenu" class="alt">Menu</button></div></div>
+</section>
+
+<div id="moveBar" class="hide"><span class="long">Drag to move · pinch to resize</span><span class="short">Drag · pinch</span><div class="mb"><button id="bSmall" class="alt" aria-label="Smaller">−</button><button id="bBig" class="alt" aria-label="Bigger">+</button><button id="bDone">Done</button></div></div>
+<div id="hint" class="hide"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<section id="err" class="hide"><h2 id="errT"></h2><p id="errP"></p><div><button id="errB">Back</button></div></section>
+<pre id="debugBox" class="hide"></pre>
+<script type="module" src="js/main.js?v=1"></script>
+</body>
+</html>
