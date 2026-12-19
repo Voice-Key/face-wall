@@ -1,0 +1,63 @@
+// Tiny anti-aliased rasteriser for test images: tables, dice, cups, hands, shadows.
+import { PIPS } from '../js/die.js';
+
+export function makeImg(w, h) { return { data: new Uint8ClampedArray(w * h * 4), width: w, height: h }; }
+let seed = 1; export const reseed = s => { seed = s; }; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const gauss = () => { let u = 0; for (let i = 0; i < 6; i++) u += rnd(); return u - 3; };
+const cov = d => Math.max(0, Math.min(1, 0.5 - d)); // signed distance → pixel coverage
+
+function paint(img, x0, y0, x1, y1, f) {
+  const { width: w, height: h, data } = img;
+  for (let y = Math.max(0, Math.floor(y0)); y < Math.min(h, Math.ceil(y1)); y++) for (let x = Math.max(0, Math.floor(x0)); x < Math.min(w, Math.ceil(x1)); x++) {
+    const r = f(x + 0.5, y + 0.5); if (!r) continue; const [c, a] = r; if (a <= 0) continue;
+    const k = (y * w + x) * 4; for (let j = 0; j < 3; j++) data[k + j] = data[k + j] * (1 - a) + c[j] * a; data[k + 3] = 255;
+  }
+}
+export const TABLES = { wood: [150, 98, 58], walnut: [86, 56, 36], grey: [92, 94, 98], felt: [40, 110, 70], beige: [196, 178, 150], black: [28, 28, 30] };
+export function table(img, kind = 'wood') {
+  const base = TABLES[kind], { width: w, height: h, data } = img;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const grain = kind === 'wood' || kind === 'walnut' ? Math.sin(y * 0.35 + Math.sin(x * 0.02) * 3) * 10 : 0;
+    const v = 1 + (x / w - 0.5) * 0.12 - (y / h - 0.5) * 0.08, k = (y * w + x) * 4;
+    for (let j = 0; j < 3; j++) data[k + j] = base[j] * v + grain; data[k + 3] = 255;
+  }
+}
+// top face of a die seen from above
+export function drawDie(img, { x, y, size, rot = 0, n = 1, body = [244, 242, 236], pip = [22, 22, 26], light = 1 }) {
+  const hs = size / 2, rr = hs * 0.18, c = Math.cos(rot), s = Math.sin(rot), pr = hs * 0.19, off = hs * 0.52;
+  const pips = PIPS[n].map(([u, v]) => [x + (u * off) * c - (v * off) * s, y + (u * off) * s + (v * off) * c]);
+  const R = hs * 1.5;
+  paint(img, x - R, y - R, x + R, y + R, (px, py) => {
+    const dx = px - x, dy = py - y, qx = Math.abs(dx * c + dy * s), qy = Math.abs(-dx * s + dy * c);
+    const ax = Math.max(qx - (hs - rr), 0), ay = Math.max(qy - (hs - rr), 0);
+    const d = Math.hypot(ax, ay) + Math.min(Math.max(qx - (hs - rr), qy - (hs - rr)), 0) - rr;
+    const a = cov(d); if (!a) return null;
+    let col = body.map(v => v * light * (0.92 + 0.08 * (1 - (dx + dy) / (2 * hs))));
+    for (const [cx, cy] of pips) { const pa = cov(Math.hypot(px - cx, py - cy) - pr); if (pa) col = col.map((v, j) => v * (1 - pa) + pip[j] * light * pa); }
+    return [col, a];
+  });
+}
+// an upside-down cup seen from above: rim disc, a lighter base disc on top, a rim edge
+export function drawCup(img, { x, y, r, color = [205, 32, 44] }) {
+  paint(img, x - r - 2, y - r - 2, x + r + 2, y + r + 2, (px, py) => {
+    const d = Math.hypot(px - x, py - y), a = cov(d - r); if (!a) return null;
+    let k = 0.75 + 0.25 * (1 - d / r); if (d < 0.68 * r) k = 1.05; if (Math.abs(d - r * 0.95) < r * 0.04) k = 1.25;
+    return [color.map(v => Math.min(255, v * k)), a];
+  });
+}
+export function drawShadow(img, { x, y, r, k = 0.55 }) {
+  paint(img, x - r - 3, y - r - 3, x + r + 3, y + r + 3, (px, py) => { const a = cov(Math.hypot(px - x, py - y) - r) * (1 - k); return a ? [[0, 0, 0], a] : null; });
+}
+export function drawArm(img, { hx, hy, ax, ay, r, skin = [214, 160, 128] }) {
+  const L = Math.hypot(ax - hx, ay - hy) || 1, ux = (ax - hx) / L, uy = (ay - hy) / L;
+  paint(img, Math.min(hx, ax) - r * 1.6, Math.min(hy, ay) - r * 1.6, Math.max(hx, ax) + r * 1.6, Math.max(hy, ay) + r * 1.6, (px, py) => {
+    const t = Math.max(0, Math.min(L, (px - hx) * ux + (py - hy) * uy)), d = Math.hypot(px - hx - ux * t, py - hy - uy * t) - r * 0.75;
+    const dh = Math.hypot((px - hx) / 1.0, (py - hy) / 1.25) - r; // the hand
+    const a = Math.max(cov(d), cov(dh)); return a ? [skin.map(v => v * (0.9 + 0.1 * Math.sin(px * 0.3))), a] : null;
+  });
+}
+export function finish(img, { gain = 1, sigma = 3, blur = false } = {}) {
+  const { width: w, height: h, data } = img;
+  if (blur) { const src = Uint8ClampedArray.from(data); for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) for (let j = 0; j < 3; j++) { let s = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) s += src[((y + dy) * w + x + dx) * 4 + j]; data[(y * w + x) * 4 + j] = s / 9; } }
+  for (let i = 0; i < data.length; i += 4) for (let j = 0; j < 3; j++) data[i + j] = data[i + j] * gain + gauss() * sigma;
+}

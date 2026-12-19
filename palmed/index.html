@@ -99,11 +99,17 @@ button:focus-visible{outline:3px solid var(--eye);outline-offset:3px}
 #go{min-height:58px;font-size:20px;padding:0 40px;box-shadow:0 8px 0 #a86f00,0 14px 30px rgba(0,0,0,.35)}
 #go:active{transform:translateY(4px);box-shadow:0 4px 0 #a86f00}
 .tips{margin:16px 0 0;color:var(--dim);font-size:14.5px;max-width:34em}
+.games{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:min(420px,100%);margin:0 0 10px}
+.games a{display:block;padding:10px 12px;border-radius:16px;text-decoration:none;color:var(--cream);background:rgba(0,0,0,.28);border:2px solid rgba(248,237,219,.18);font:400 20px/1.1 Ultra,serif;text-align:center}
+.games a small{display:block;margin-top:3px;font:600 13px "DM Sans",sans-serif;color:var(--dim)}
+.games a.on{background:var(--cream);color:var(--ink);border-color:var(--cream)}.games a.on small{color:var(--ink);opacity:.75}
+.games a:focus-visible{outline:3px solid var(--eye);outline-offset:3px}
 #status{min-height:1.4em;margin:8px 0 0;font-weight:600;color:var(--eye)}
 @media(max-width:430px){.how{grid-template-columns:1fr}.how li{display:flex;gap:10px;align-items:baseline;text-align:left}.how b{display:inline;margin:0;min-width:3.6em}}
 </style>
 <section id="intro">
   <div class="wrap">
+    <nav class="games" aria-label="Choose a game"><a href="../palmed/" class="on" aria-current="page">Palmed<small>Which hand is it in?</small></a><a href="../cupped/">Cupped<small>What did the die land on?</small></a></nav>
     <svg id="art" viewBox="0 0 380 190" role="img" aria-label="Two closed fists with a glowing eye watching them">
       <defs>
         <radialGradient id="glow"><stop offset="0" stop-color="#ffc43a" stop-opacity=".95"/><stop offset="1" stop-color="#ffc43a" stop-opacity="0"/></radialGradient>

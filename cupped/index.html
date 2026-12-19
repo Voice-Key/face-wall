@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cupped</title>
+<meta name="description" content="Hide a die under a cup and slide it around. Your phone's camera tracks the cup, runs the physics, and guesses what the die landed on.">
+<meta name="theme-color" content="#121653">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Ultra&family=DM+Sans:opsz,wght@9..40,400;9..40,600;9..40,800&display=swap" rel="stylesheet">
+<style>
+:root{--night:#151a5c;--night2:#0a0d33;--cream:#f8eddb;--cup:#ff5b4f;--gold:#ffc43a;--eye:#43e4ff;--ink:#070820;--dim:#cfd0ea}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--ink);color:var(--cream);font:17px/1.45 "DM Sans",system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+.hide{display:none!important}
+button{font:800 17px "DM Sans",sans-serif;min-height:48px;padding:0 22px;border-radius:999px;border:0;cursor:pointer;background:var(--gold);color:var(--ink)}
+button.alt{background:rgba(255,255,255,.1);color:var(--cream);border:2px solid rgba(248,237,219,.35)}
+button:focus-visible{outline:3px solid var(--eye);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#vid{position:fixed;width:2px;height:2px;opacity:0;pointer-events:none}
+#cv{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:manipulation}
+</style>
+<video id="vid" playsinline muted autoplay></video>
+<canvas id="cv"></canvas>
+
+<style>
+#hud{position:fixed;left:0;right:0;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 10px calc(12px + env(safe-area-inset-left));background:linear-gradient(rgba(7,8,32,.85),rgba(7,8,32,0))}
+.brand{font:400 22px/1 Ultra,serif;color:var(--cream)}
+#score{display:flex;gap:6px;margin-inline:auto;font-weight:800;font-size:15px}
+#score span{background:rgba(7,8,32,.7);border:2px solid rgba(248,237,219,.2);border-radius:999px;padding:5px 12px;white-space:nowrap}
+#score b{font-size:19px;font-variant-numeric:tabular-nums;margin-left:4px}
+#score .ai b{color:var(--eye)}#score .you b{color:var(--gold)}
+.tools{display:flex;gap:6px}
+.tools button{min-height:40px;padding:0 13px;font-size:14px;white-space:nowrap;background:rgba(7,8,32,.7);color:var(--cream);border:2px solid rgba(248,237,219,.25)}
+.tools button[aria-pressed=true]{border-color:var(--eye);color:var(--eye)}
+@media(max-width:560px){.brand{display:none}#score{margin-inline:0}.tools{margin-left:auto}.tools button{padding:0 9px}}
+@media(max-width:420px){#score span{padding:4px 8px;font-size:13px}#score b{font-size:16px}.tools{gap:4px}.tools button{padding:0 8px;font-size:13px}}
+</style>
+<header id="hud" class="hide">
+  <div class="brand">Cupped</div>
+  <div id="score"><span class="ai">Eye <b id="sAi">0</b></span><span class="you">You <b id="sYou">0</b></span></div>
+  <div class="tools">
+    <button id="bX" aria-pressed="false" title="See the die the physics thinks is under the cup">X-ray</button>
+    <button id="bSnd" aria-pressed="true">Sound</button>
+    <button id="bSet" title="Settings">Settings</button>
+  </div>
+</header>
+
+<style>
+#toast{position:fixed;left:50%;top:calc(70px + env(safe-area-inset-top));z-index:6;transform:translate(-50%,-14px);opacity:0;transition:opacity .2s,transform .2s;background:var(--cream);color:var(--ink);font-weight:800;font-size:17px;padding:9px 18px;border-radius:999px;max-width:calc(100vw - 32px);text-align:center;box-shadow:0 6px 24px rgba(0,0,0,.4)}
+#toast.on{opacity:1;transform:translate(-50%,0)}#toast.eye{background:var(--eye)}#toast.gold{background:var(--gold)}
+#banner{position:fixed;left:0;right:0;top:calc(76px + env(safe-area-inset-top));z-index:6;display:grid;justify-content:center;text-align:center;pointer-events:none;opacity:0;transition:opacity .25s}
+#banner.on{opacity:1}
+#bigT{font:400 clamp(44px,10vw,104px)/.95 Ultra,serif;color:var(--cream);text-shadow:0 6px 0 var(--night),0 14px 40px rgba(0,0,0,.6);animation:pop .5s cubic-bezier(.2,1.6,.4,1)}
+#bigT.eye{color:var(--eye)}#bigT.gold{color:var(--gold)}
+#bigS{margin-top:10px;font-weight:800;font-size:clamp(18px,3vw,24px);text-shadow:0 2px 10px #000}
+@keyframes pop{from{transform:scale(.4);opacity:0}to{transform:scale(1);opacity:1}}
+</style>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="banner"><div id="bigT"></div><div id="bigS"></div></div>
+
+<style>
+#panel{position:fixed;left:0;right:0;bottom:0;z-index:5;padding:28px calc(18px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left));background:linear-gradient(rgba(7,8,32,0),rgba(7,8,32,.9) 34%);text-align:center}
+#round{font-weight:800;font-size:13px;color:var(--gold);letter-spacing:.06em}
+#say{margin:2px auto;font:800 clamp(24px,4.4vw,38px)/1.08 "DM Sans",sans-serif;max-width:900px}
+#sub{margin:0 auto;color:var(--dim);font-size:clamp(15px,2.2vw,19px);max-width:720px}
+#meter{height:8px;max-width:340px;margin:10px auto 0;border-radius:4px;background:rgba(248,237,219,.18);overflow:hidden;visibility:hidden}
+#meter i{display:block;height:100%;width:0;background:var(--gold);border-radius:4px}
+#extra{display:flex;justify-content:center;margin-top:10px}#extra:empty{display:none}
+#btns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:12px}
+#btns:empty{display:none}
+#btns.faces button{min-width:52px;padding:0 14px;font-size:20px}
+.net{display:grid;grid-template-columns:repeat(3,54px);grid-template-rows:repeat(3,54px);gap:4px;align-items:center;justify-items:center}
+.net div{width:54px;height:54px;border-radius:10px;display:grid;place-items:center;font:400 24px Ultra,serif;background:rgba(248,237,219,.12);color:var(--cream)}
+.net .top{background:var(--cream);padding:4px}
+.net .lab{background:none;font:800 12px "DM Sans",sans-serif;color:var(--dim);line-height:1.1}
+.odds{display:grid;grid-template-columns:repeat(6,minmax(0,46px));gap:8px;align-items:end;justify-content:center;font-weight:800;font-size:14px}
+.odds .col{display:grid;justify-items:center;gap:4px}
+.odds .bar{width:18px;height:54px;border-radius:9px;background:rgba(248,237,219,.15);display:flex;align-items:flex-end;overflow:hidden}
+.odds .bar i{display:block;width:100%;background:var(--eye);border-radius:9px;min-height:3px}
+.odds .pick{color:var(--gold)}.odds .pick .bar i{background:var(--gold)}
+.odds svg{width:24px;height:24px;display:block}
+@media(max-height:520px){#panel{padding-top:12px}#say{font-size:22px}#sub{font-size:14px}.net{grid-template-columns:repeat(3,40px);grid-template-rows:repeat(3,40px)}.net div{width:40px;height:40px;font-size:18px}}
+</style>
+<footer id="panel" class="hide">
+  <div id="round">ROUND 1</div>
+  <h2 id="say"></h2>
+  <p id="sub"></p>
+  <div id="meter"><i></i></div>
+  <div id="extra"></div>
+  <div id="btns"></div>
+</footer>
+
+<style>
+#intro{position:fixed;inset:0;z-index:10;overflow:auto;background:
+  radial-gradient(circle at 50% 120%,rgba(255,91,79,.25),transparent 55%),
+  repeating-radial-gradient(circle at 50% 30%,rgba(255,255,255,.025) 0 2px,transparent 2px 9px),
+  radial-gradient(ellipse at 50% 15%,#252c8a,var(--night) 45%,var(--night2));
+  padding:calc(20px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom))}
+#intro .wrap{max-width:660px;margin:0 auto;min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:6px}
+#art{width:min(360px,84vw);height:auto;display:block;filter:drop-shadow(0 14px 22px rgba(0,0,0,.45))}
+#intro h1{margin:0;font:400 clamp(60px,16vw,112px)/.9 Ultra,serif;text-shadow:0 6px 0 var(--night2),0 18px 40px rgba(0,0,0,.5)}
+.tag{margin:6px 0 10px;font-size:clamp(17px,2.6vw,20px);max-width:31em}
+.how{list-style:none;margin:4px 0 14px;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;width:100%}
+.how li{background:rgba(7,8,32,.45);border:2px solid rgba(248,237,219,.14);border-radius:18px;padding:11px 8px;font-size:14.5px;line-height:1.3}
+.how b{display:block;font:400 20px/1.1 Ultra,serif;color:var(--gold);margin-bottom:4px}
+#go{min-height:58px;font-size:20px;padding:0 40px;box-shadow:0 8px 0 #a86f00,0 14px 30px rgba(0,0,0,.35)}
+#go:active{transform:translateY(4px);box-shadow:0 4px 0 #a86f00}
+.setup{margin:16px 0 0;padding:14px 16px;border-radius:18px;background:rgba(7,8,32,.45);text-align:left;font-size:14.5px;color:var(--dim);max-width:36em}
+.setup b{color:var(--cream)}
+.games{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:min(420px,100%);margin:0 0 10px}
+.games a{display:block;padding:10px 12px;border-radius:16px;text-decoration:none;color:var(--cream);background:rgba(0,0,0,.28);border:2px solid rgba(248,237,219,.18);font:400 20px/1.1 Ultra,serif;text-align:center}
+.games a small{display:block;margin-top:3px;font:600 13px "DM Sans",sans-serif;color:var(--dim)}
+.games a.on{background:var(--cream);color:var(--ink);border-color:var(--cream)}.games a.on small{color:var(--ink);opacity:.75}
+.games a:focus-visible{outline:3px solid var(--eye);outline-offset:3px}
+#status{min-height:1.4em;margin:8px 0 0;font-weight:600;color:var(--eye)}
+@media(max-width:560px){.how{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<section id="intro">
+  <div class="wrap">
+    <nav class="games" aria-label="Choose a game"><a href="../palmed/">Palmed<small>Which hand is it in?</small></a><a href="../cupped/" class="on" aria-current="page">Cupped<small>What did the die land on?</small></a></nav>
+    <svg id="art" viewBox="0 0 360 200" role="img" aria-label="An upside-down cup sliding on a table with a glowing eye watching it">
+      <defs><radialGradient id="ir"><stop offset="0" stop-color="#06222b"/><stop offset=".45" stop-color="#06222b"/><stop offset=".5" stop-color="#43e4ff"/><stop offset="1" stop-color="#1aa7c4"/></radialGradient></defs>
+      <ellipse cx="180" cy="178" rx="150" ry="16" fill="#070820" opacity=".55"/>
+      <path d="M70 172 q-30 0 -52 -2 M76 160 q-28 -2 -48 -6 M80 148 q-22 -3 -40 -9" stroke="#f8eddb" stroke-width="5" stroke-linecap="round" fill="none" opacity=".55"/>
+      <path d="M112 172 L132 70 Q180 58 228 70 L248 172 Q180 186 112 172Z" fill="#ff5b4f" stroke="#070820" stroke-width="6" stroke-linejoin="round"/>
+      <path d="M132 70 Q180 58 228 70 Q180 82 132 70Z" fill="#ff8a7f" stroke="#070820" stroke-width="5"/>
+      <path d="M150 96 L140 160" stroke="#ffb3ab" stroke-width="8" stroke-linecap="round" opacity=".7"/>
+      <g transform="translate(262 150) rotate(14)"><rect x="-17" y="-17" width="34" height="34" rx="7" fill="#f8eddb" stroke="#070820" stroke-width="5"/><circle cx="-7" cy="-7" r="3.6" fill="#070820"/><circle cx="7" cy="7" r="3.6" fill="#070820"/><circle cx="7" cy="-7" r="3.6" fill="#070820"/><circle cx="-7" cy="7" r="3.6" fill="#070820"/><circle r="3.6" fill="#070820"/></g>
+      <path d="M140 30 Q180 0 220 30 Q180 60 140 30Z" fill="#f8eddb" stroke="#070820" stroke-width="5"/>
+      <circle cx="184" cy="33" r="13" fill="url(#ir)" stroke="#070820" stroke-width="3"/><circle cx="180" cy="29" r="3.5" fill="#fff"/>
+      <path d="M180 52 L180 66" stroke="#43e4ff" stroke-width="3" stroke-dasharray="4 5" stroke-linecap="round"/>
+    </svg>
+    <h1>Cupped</h1>
+    <p class="tag">Trap a die under a cup and slide it around. The camera tracks the cup, runs the physics, and calls the number before you lift it.</p>
+    <ol class="how">
+      <li><b>Place</b>the die the way it shows you</li>
+      <li><b>Cover</b>it with a cup</li>
+      <li><b>Slide</b>it around, then let go</li>
+      <li><b>Lift</b>and see if it called it</li>
+    </ol>
+    <button id="go">Let's play</button>
+    <div class="setup"><b>Setup:</b> the camera needs to look <b>straight down</b> at the table. Rest your phone screen-up across two stacks of books about a foot above the table, or have a friend hold it. Use a cup you can't see through, in a different color from the table, and a die with clear dots. Gentle slides it can call almost every time. Shake it hard and it's closer to a guess, and it'll tell you. It learns your cup and die a little more every round.</div>
+    <p id="status" role="status"></p>
+  </div>
+</section>
+
+<style>
+#sheet{position:fixed;inset:0;z-index:15;display:grid;place-items:center;background:rgba(7,8,32,.7);padding:20px}
+#sheet .card{width:min(460px,100%);max-height:90vh;overflow:auto;background:var(--night);border:2px solid rgba(248,237,219,.2);border-radius:22px;padding:20px}
+#sheet h2{margin:0 0 10px;font:400 30px/1 Ultra,serif}
+#sheet .row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-top:1px solid rgba(248,237,219,.12)}
+#sheet .row span{font-weight:600}#sheet .row small{display:block;color:var(--dim);font-weight:400}
+#sheet .seg{display:flex;gap:6px;flex:none}#sheet .seg button{flex:none;min-width:54px;min-height:42px;padding:0 14px;font-size:15px}
+#sheet .seg button[aria-pressed=false]{background:rgba(255,255,255,.1);color:var(--cream)}
+#brain{color:var(--dim);font-size:14.5px;margin:6px 0 0}
+#err{position:fixed;inset:0;z-index:20;display:grid;place-content:center;gap:12px;text-align:center;padding:24px;background:var(--night2)}
+#err h2{margin:0;font:400 34px/1.1 Ultra,serif}#err p{margin:0 auto;max-width:30em;color:var(--dim)}
+#debugBox{position:fixed;left:8px;top:calc(64px + env(safe-area-inset-top));z-index:7;margin:0;padding:8px 10px;background:rgba(0,0,0,.65);color:#bff;font:12px/1.35 ui-monospace,monospace;border-radius:8px;pointer-events:none;max-width:62vw;white-space:pre-wrap}
+</style>
+<section id="sheet" class="hide" role="dialog" aria-label="Settings">
+  <div class="card">
+    <h2>Settings</h2>
+    <div class="row"><span>Exact setup<small>It tells you how to place the die. Better guesses.</small></span><div class="seg" data-k="exact"><button data-v="1">On</button><button data-v="0">Off</button></div></div>
+    <div class="row"><span>Listen for clacks (experimental)<small>Uses the microphone to hear the die tumble. Best in a quiet room.</small></span><div class="seg" data-k="mic"><button data-v="1">On</button><button data-v="0">Off</button></div></div>
+    <div class="row"><span>Die size</span><div class="seg" data-k="dieMM"><button data-v="16">Normal</button><button data-v="25">Big</button></div></div>
+    <div class="row"><span>Die layout<small>With 1 on top and 2 facing the top of the phone, where is 3?</small></span><div class="seg" data-k="chir"><button data-v="1">Left</button><button data-v="-1">Right</button></div></div>
+    <div class="row"><span>Camera</span><div class="seg"><button id="bFlip" class="alt">Switch camera</button></div></div>
+    <div class="row"><span>Table</span><div class="seg"><button id="bRescan" class="alt">Rescan table</button></div></div>
+    <div class="row"><span>What it has learned<small id="brain"></small></span><div class="seg"><button id="bForget" class="alt">Reset</button></div></div>
+    <div style="text-align:center;margin-top:14px"><button id="bClose">Done</button></div>
+  </div>
+</section>
+<section id="err" class="hide"><h2 id="errT"></h2><p id="errP"></p><div><button id="errB">Try again</button></div></section>
+<pre id="debugBox" class="hide"></pre>
+
+<script type="module" src="js/main.js?v=1"></script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+# CUPPED: project notes
+
+Live (once pushed): https://voice-key.github.io/face-wall/cupped/
+Options: `?debug` (live numbers: fps, die size, cup radius, speeds, clacks, odds, what it has learned).
+
+## The game
+- Camera looks straight down at the table (rear camera). It scans the empty table first.
+- It shows how to place the die (top face + which number faces the top of the phone), reads the pips to check, then you cover it with a cup.
+- You slide the cup around; it tracks the cup and simulates the die inside. Stop and let go → it runs the physics, shows odds for 1–6 and its guess.
+- Lift the cup: it reads the die, scores the round, and learns from it. One-time question about the die's layout (mirror-image dice exist).
+- Settings: exact setup (on), listen for clacks (experimental, off), die size, die layout, switch camera, rescan table, reset learning.
+
+## How it works
+- `die.js`: 24 orientations {top, north, east}, rolls, quarter-spins, handedness.
+- `see.js`: empty-table model in YCC; foreground = colour (as a share of brightness, so shadows don't count) or brightness change, with auto-exposure correction. Die = small solid blob; pips read from a full-res crop (die found against the crop's border colour, holes filled, dark/bright spots counted). Cup = solid disc with the arm leaving on one side (box fill minus ring), refined by fitting the rim along 64 rays.
+- Frame timing uses requestVideoFrameCallback: a live video's currentTime moves every screen refresh, which doubled speeds on duplicate frames.
+- `physics.js`: die slides inside the cup (friction μ=0.35, restitution 0.25), wall hits recorded with speed, push direction and whether it was a shove (wall into a resting die) or a slam (die into the wall). Hits become 0–3 quarter-rolls by speed vs. a tipping speed; glancing hits spin it. Five possible start spots under the cup are averaged.
+- Learning: 360 physics settings (tipping speed, tips toward/away/any, spin, how much shoves tip, camera tilt). After each round, settings are reweighted by how well they predicted the real result (Bayesian). Saved in localStorage on the device.
+
+## Tests (2026-12-19)
+- `node cupped/test/physics.test.mjs`: die maths (both handednesses); gentle slides keep the top 99%; slam spreads odds; violent shaking → best guess 17% (honest); learning recovers a hidden tipping speed (~34 vs 32 cm/s) and direction, and the shove-vs-slam behaviour; prediction ~80 ms.
+- `node cupped/test/vision.test.mjs`: pip reading 431/432 over 6 table colours, die sizes 34–76 px, rotation, light, blur, noise; black die with white pips 6/6; ≥ 26 px dice reliable. Cup found and tracked on wood/grey/beige with an arm, shadow and exposure drift, worst error 0.06 die widths at 18 die widths/s.
+- Headless Chrome with rendered top-down videos through the real page: gentle round → guessed 5 at 99.6%, read 5 after the lift, scored. Slam round (die tips) → it guessed wrong at first, learned, and by round 4 called it (odds on the real face 3% → 38%). Phone portrait layout, X-ray and settings checked.
+- Not testable here: real cups, dice, lighting, how real dice tip. That's what the learning is for; tune from `?debug`.
