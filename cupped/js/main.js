@@ -2,7 +2,7 @@
 import { makeStates, eastFor, PIPS } from './die.js?v=1';
 import { simulate, propagate, topProbs, predict, learn, prior, summary, GRID, gFor } from './physics.js?v=2';
 import * as D3 from './dice3d.js?v=1';
-import { See, Background, foreground, blobs, dieCandidates, readPips, findCup, trackCup, blockMeans, motion, findByColor, dieModel, rimCoverage } from './see.js?v=4';
+import { See, Background, foreground, blobs, dieCandidates, readPips, findCup, trackCup, blockMeans, motion, findByColor, dieModel, liftCheck, cupModel, cupPatch, colorMask } from './see.js?v=5';
 import { Sfx, Clacks } from './audio.js?v=1';
 
 const Q = new URLSearchParams(location.search), DEBUG = Q.has('debug');
@@ -300,6 +300,8 @@ function cover(img, w, h, dt) {
   buttons([]);
   if (G.coverHold >= 0.5) {
     G.cup = { x: c.x, y: c.y, r: c.r }; G.R = c.r / G.dieSize; G.v = [0, 0];
+    G.cupCol = cupModel(img, bg, c.x, c.y, c.r);   // traced by colour to spot lifts (hands can't fake it)
+    if (G.cupCol.ok) { const R2 = c.r * 1.9, P = cupPatch(colorMask(img, G.cupCol, [c.x - R2, c.y - R2, c.x + R2, c.y + R2]), w, h, c.x, c.y, c.r); G.cupCol.r0 = P.cov >= 0.5 ? P.r : c.r; }
     // where the die sits under the cup (table frame, die widths): we saw it before the cup came down
     let ox = (G.dieAt[0] - c.x) / G.dieSize, oy = -(G.dieAt[1] - c.y) / G.dieSize; const om = Math.hypot(ox, oy), lim = Math.max(0, G.R - 0.85);
     if (om > lim) { ox *= lim / om; oy *= lim / om; }
@@ -331,15 +333,15 @@ function shuffle(img, w, h, dt) {
   if (G.lost > 1) say('I lost the cup', 'Keep it on the table and in view.');
   else say(G.still > 0.25 ? 'Let go…' : 'Slide the cup around', G.still > 0.25 ? 'Hold still and I’ll make my call.' : 'Keep it on the table. When you’re done, stop and let go.', G.still > 0.25 ? G.still / 1.3 : null);
   buttons([{ label: 'Guess now', alt: true, id: 'bGuess', fn: think }]);
-  // a lifted cup is closer to the camera, so its rim looks bigger (and the normal-size fit gets worse)
+  // a lifted cup is closer to the camera: the cup-coloured patch grows all the way round.
+  // Traced by the cup's colour, so a hand on or around it can't make it look bigger.
   G.frameN++;
-  if (G.frameN % 2 === 0) {
-    let big = 0, bx = c.x, by = c.y;
-    for (const k of [1.09, 1.18]) { const b = trackCup(fg.mask, w, h, [c.x, c.y], c.r * k); if (b.cov > big) { big = b.cov; bx = b.x; by = b.y; } }
-    G.liftProbe = Math.max(G.liftProbe || 0, big - r.cov);
-    G.bigger = big > r.cov + 0.15 && big > 0.4 ? G.bigger + 1 : 0;
-    if (G.bigger >= 2 && G.t - G.lastLift > 0.8) { G.lifts++; G.lastLift = G.t; G.liftT.push(see.frameT - G.traj[0].t); toast('You lifted the cup. That scrambles it.', '', true); }
-    if (G.bigger) { c.x = bx; c.y = by; G.lost = 0; }   // keep following it while it's up
+  if (G.frameN % 2 === 0 && G.cupCol?.ok) {
+    const R2 = c.r * 1.9, cm = colorMask(img, G.cupCol, [c.x - R2, c.y - R2, c.x + R2, c.y + R2]), L = liftCheck(cm, w, h, c.x, c.y, c.r, G.cupCol.r0 || c.r);
+    G.liftProbe = Math.max(G.liftProbe || 0, L.cov >= 0.5 && L.sec >= 6 ? L.k : 0);
+    G.bigger = L.lifted ? G.bigger + 1 : 0;
+    if (G.bigger >= 3 && G.t - G.lastLift > 0.8) { G.lifts++; G.lastLift = G.t; G.liftT.push(see.frameT - G.traj[0].t); toast('You lifted the cup. That scrambles it.', '', true); }
+    if (G.bigger) { c.x = L.x; c.y = L.y; G.lost = 0; }   // keep following it while it's up
   }
   // training with a see-through cup: any clear look at the die mid-move is extra evidence
   if (CFG.train && CFG.dieColor && G.frameN % 3 === 0) {

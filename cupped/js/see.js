@@ -307,7 +307,7 @@ export function colorMask(img, model, box = null, relax = false) {
   const x0 = box ? Math.max(0, box[0] | 0) : 0, y0 = box ? Math.max(0, box[1] | 0) : 0, x1 = box ? Math.min(w, Math.ceil(box[2])) : w, y1 = box ? Math.min(h, Math.ceil(box[3])) : h;
   const lowChroma = Math.abs(model.Un) + Math.abs(model.Vn) < 14; // white/grey/black dice: lean on brightness
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
-    const i = y * w + x, dC = Math.abs(c.Un[i] - model.Un) + Math.abs(c.Vn[i] - model.Vn), dY = Math.abs(c.Y[i] - model.Y) / Math.max(40, model.Y);
+    const i = y * w + x, dC = Math.abs(c.Un[i] - model.Un) + Math.abs(c.Vn[i] - model.Vn), sY = (c.Y[i] - model.Y) / Math.max(40, model.Y), dY = sY > 0 && model.hi ? sY * 0.22 / model.hi : Math.abs(sY); // hi: shine allowed above
     if (useRelax) { const u = c.Un[i], v = c.Vn[i], mg = Math.hypot(u, v), cs = (u * model.Un + v * model.Vn) / (mg * mag + 1e-6), k = mg / mag; m[i] = cs > 0.985 && k > 0.4 && k < 1.3 && dY < 0.6 ? 1 : 0; continue; }
     m[i] = dC < model.T && dY < (lowChroma ? 0.22 : 0.5) ? 1 : 0;
   }
@@ -433,6 +433,54 @@ export function findCup(mask, w, h, near, dieSize) {
 
 // How much of a circle of radius r around (x, y) has rim on it: used to spot a lifted
 // cup, which looks bigger from above because it's closer to the camera.
+// The cup's own colour, read from the band just inside its rim when it comes down (a hand on
+// top rarely covers that band). ok = different enough from the table to trace the cup by colour.
+export function cupModel(img, bg, x, y, R) {
+  const c = ycc(img), w = c.w, h = c.h, U = [], V = [], Y = [], tU = [], tV = [], tY = [];
+  for (let yy = Math.max(0, Math.floor(y - R)); yy < Math.min(h, Math.ceil(y + R)); yy++) for (let xx = Math.max(0, Math.floor(x - R)); xx < Math.min(w, Math.ceil(x + R)); xx++) {
+    const d = Math.hypot(xx - x, yy - y) / R; if (d < 0.8 || d > 0.95) continue;
+    const i = yy * w + xx; U.push(c.Un[i]); V.push(c.Vn[i]); Y.push(c.Y[i]); tU.push(bg.Un[i]); tV.push(bg.Vn[i]); tY.push(bg.Y[i]);
+  }
+  if (U.length < 20) return { ok: false };
+  const m = { Un: median(U), Vn: median(V), Y: median(Y) }, tab = { Un: median(tU), Vn: median(tV), Y: median(tY) };
+  const sep = Math.abs(m.Un - tab.Un) + Math.abs(m.Vn - tab.Vn), dY = Math.abs(m.Y - tab.Y) / Math.max(40, m.Y);
+  const chroma = Math.abs(m.Un) + Math.abs(m.Vn) >= 14;
+  // white/grey/black cups: rims and tops shine, so allow much brighter; keep the colour range tight (skin isn't grey)
+  return { ...m, T: chroma ? Math.max(8, Math.min(26, sep * 0.45)) : 12, hi: chroma ? 0 : 0.6, sep, dY, ok: chroma ? sep >= 16 : dY >= 0.3 };
+}
+// Outer edge of the cup-coloured patch: walk out from the centre in 48 directions and mark
+// where the colour ends (specks inside don't count; a hand on top isn't cup-coloured so it
+// can't push the edge out). Then fit a circle to those edge points, dropping misfits
+// (an arm crossing the rim). Returns the fitted radius and how much of the rim agreed.
+export function cupPatch(cm, w, h, x, y, R) {
+  const pts = [], step = 0.5, gap = Math.max(3, R * 0.12);
+  for (let b = 0; b < 48; b++) {
+    const a = (b / 48) * 2 * Math.PI, ux = Math.cos(a), uy = Math.sin(a); let last = 0, off = 0;
+    for (let r = R * 0.35; r <= R * 1.6; r += step) {
+      const px = Math.round(x + ux * r), py = Math.round(y + uy * r);
+      if (px < 0 || py < 0 || px >= w || py >= h) break;
+      if (cm[py * w + px]) { last = r; off = 0; } else if (last && (off += step) > gap) break;
+    }
+    if (last > R * 0.5) pts.push({ x: x + ux * last, y: y + uy * last, b });
+  }
+  if (pts.length < 20) return { r: 0, x, y, cov: 0, sec: 0 };
+  let fit = fitCircle(pts), inl = pts;
+  for (let it = 0; it < 3 && fit; it++) {
+    const tol = Math.max(1.5, fit.r * 0.06);
+    inl = pts.filter(p => Math.abs(Math.hypot(p.x - fit.x, p.y - fit.y) - fit.r) < tol);
+    if (inl.length < 12) return { r: 0, x, y, cov: 0, sec: 0 };
+    fit = fitCircle(inl);
+  }
+  if (!fit) return { r: 0, x, y, cov: 0, sec: 0 };
+  const sec = new Uint8Array(8); for (const p of inl) sec[Math.floor(p.b / 6)] = 1;
+  return { r: fit.r, x: fit.x, y: fit.y, cov: inl.length / 48, sec: sec.reduce((a, c) => a + c, 0) };
+}
+// Did the cup come up off the table? A lifted cup is closer to the camera, so its coloured patch
+// is bigger all the way round. base = the patch's radius when the cup came down.
+export function liftCheck(cm, w, h, x, y, R, base = R) {
+  const P = cupPatch(cm, w, h, x, y, R), k = P.r / base;
+  return { ...P, k, lifted: P.cov >= 0.5 && P.sec >= 6 && k >= 1.09 && k <= 1.5 };
+}
 export function rimCoverage(mask, w, h, x, y, r) {
   const pts = rimPoints(mask, w, h, x - r * 1.2, y - r * 1.2, x + r * 1.2, y + r * 1.2);
   return coverage(onCircle(pts, x, y, r), x, y);
