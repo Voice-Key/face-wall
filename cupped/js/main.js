@@ -1,7 +1,7 @@
 // CUPPED: slide a cup over a die; the camera tracks the cup, the physics guesses the die.
 import { makeStates, eastFor, PIPS } from './die.js?v=1';
 import { simulate, propagate, topProbs, predict, learn, prior, summary, GRID, gFor } from './physics.js?v=1';
-import { See, Background, foreground, blobs, dieCandidates, readPips, findCup, trackCup, blockMeans, motion } from './see.js?v=2';
+import { See, Background, foreground, blobs, dieCandidates, readPips, findCup, trackCup, blockMeans, motion, findByColor, dieModel } from './see.js?v=3';
 import { Sfx, Clacks } from './audio.js?v=1';
 
 const Q = new URLSearchParams(location.search), DEBUG = Q.has('debug');
@@ -12,7 +12,7 @@ const COL = { cream: '#f8eddb', eye: '#43e4ff', gold: '#ffc43a', cup: '#ff5b4f',
 
 // ---------- saved settings + what it has learned (this device only) ----------
 const KEY = 'cupped.v1';
-const DEF = { chir: 0, dieMM: 16, exact: 1, mic: 0, weights: null, rounds: 0, called: 0, ai: 0, you: 0 };
+const DEF = { chir: 0, dieMM: 16, exact: 1, mic: 0, dieColor: null, weights: null, rounds: 0, called: 0, ai: 0, you: 0 };
 let CFG = (() => { try { return { ...DEF, ...(JSON.parse(localStorage.getItem(KEY)) || {}) }; } catch (e) { return { ...DEF }; } })();
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ ...CFG, weights: Array.from(W8) })); } catch (e) {} };
 let W8 = Array.isArray(CFG.weights) && CFG.weights.length === GRID.length ? Float64Array.from(CFG.weights) : prior();
@@ -106,11 +106,12 @@ function fit() {
 }
 const toScr = (x, y) => ({ x: V.ox + x / see.workW * V.dw, y: V.oy + y / see.workH * V.dh });
 const lenScr = l => l / see.workW * V.dw;
+const fromScr = (X, Y) => ({ x: (X - V.ox) / V.dw * see.workW, y: (Y - V.oy) / V.dh * see.workH });
 addEventListener('resize', layout); layout();
 
 // ---------- per camera frame ----------
 function onFrame(dt) {
-  const img = see.frame(), w = img.width, h = img.height;
+  const img = see.frame(), w = img.width, h = img.height; G.img = img;
   // a phone lying flat can flip between portrait and landscape, which turns the camera
   // picture and makes the saved table useless: start over and say how to stop it
   if (G.scanDims && see.dims !== G.scanDims && ['place', 'cover', 'shuffle', 'reveal'].includes(G.state)) {
@@ -156,7 +157,9 @@ function tidyTable(f, B, protect) {
     if (protect && Math.hypot(b.cx - protect.x, b.cy - protect.y) < protect.r) return false;
     const st = cnt[k] ? sum[k] / cnt[k] : 0;
     if (b.area > frame * 0.02) return st > 30;     // big thing that stopped moving (cup set aside, a bag)
-    return st > 75;                                 // small thing that never read as a die (old die spot, crumbs)
+    const fill = b.area / (b.bw * b.bh), asp = b.bw / b.bh, ds = G.dieSize || 10;
+    if (fill > 0.4 && asp > 0.5 && asp < 2 && b.area > ds * ds * 0.3) return false; // anything die-shaped stays: it might be the die
+    return st > 45;                                 // crumbs and specks
   });
   for (let i = 0; i < n; i++) {
     const L = B.lab[i];
@@ -166,21 +169,36 @@ function tidyTable(f, B, protect) {
   bg.absorb(f.c, pick, 0.25);
   return any;
 }
-// the most die-like blobs, checked by actually reading pips; returns the first real die
+// Where the die might be: by its learned colour (after a tap) and by what's new on the
+// table. Each is checked by actually reading pips. Returns the first real die, or, if
+// the colour finder sees the die but can't read it, that spot flagged unread.
 function findRealDie(B, w, h, near) {
-  const cands = dieCandidates(B.list, { maxArea: w * h * 0.03, near, size: G.dieSize || null });
-  G.cands = cands.slice(0, 4);
+  const bgC = dieCandidates(B.list, { maxArea: w * h * 0.03, near, size: G.dieSize || null });
+  const colC = CFG.dieColor && G.img ? findByColor(G.img, CFG.dieColor, near || [w / 2, h / 2], G.dieSize || 0) : [];
+  const all = [...colC];
+  for (const b of bgC) if (!all.some(a => Math.hypot(a.cx - b.cx, a.cy - b.cy) < Math.max(4, (G.dieSize || 12) * 0.6))) all.push(b);
+  G.cands = all.slice(0, 5);
   for (const d of G.cands) {
     const half = Math.max(d.bw, d.bh) * 1.05 + 2, r = readPips(see.crop(d.cx, d.cy, half, 112));
     if (r.ok) return { d, r, half };
   }
-  return null;
+  return colC.length ? { d: colC[0], r: null, half: 0, unread: true } : null;
+}
+// Player taps their die: read it there and learn its colour for every round after.
+function pickDie(X, Y) {
+  const p = fromScr(X, Y), half = Math.max(20, (G.dieSize || 12) * 1.8), crop = see.crop(p.x, p.y, half, 112), r = readPips(crop);
+  if (!r.die) { toast('No die there. Tap right on it.', '', true); return false; }
+  const k = 2 * half / 112, x = p.x - half + r.die.cx * k, y = p.y - half + r.die.cy * k;
+  CFG.dieColor = dieModel(crop, r); save();
+  G.lastDie = [x, y]; G.tapAt = { x, y, t: G.t }; if (!G.dieSize) G.dieSize = r.die.size * k;
+  sfx.blip(); toast(CFG.dieColor.sep > 10 ? 'Got it. I’ll find this die by its colour now.' : 'Got it.', 'gold', true);
+  return true;
 }
 
 function newRound() {
   const t = 1 + Math.floor(Math.random() * 6), sides = [1, 2, 3, 4, 5, 6].filter(v => v !== t && v !== 7 - t), n = sides[Math.floor(Math.random() * 4)];
   G.target = window.__cuppedForce || { t, n, e: eastFor(t, n, CFG.chir || 1) };
-  Object.assign(G, { readN: 0, readHold: 0, sizes: [], read: null, dieSeen: null, cands: [], big: 0, cup: null, coverPrev: null, coverHold: 0, traj: [], trail: [], lost: 0, still: 0, peak: 0, xr: null, pred: null, guess: 0, landed: 0, liftN: 0, liftHold: 0 });
+  Object.assign(G, { readN: 0, readHold: 0, sizes: [], read: null, dieSeen: null, cands: [], unread: 0, confirmN: 0, undo: null, fixing: false, big: 0, cup: null, coverPrev: null, coverHold: 0, traj: [], trail: [], lost: 0, still: 0, peak: 0, xr: null, pred: null, guess: 0, landed: 0, liftN: 0, liftHold: 0 });
   scoreUI(); setState('place');
 }
 
@@ -189,16 +207,16 @@ function place(img, w, h, dt) {
   updateStatic(fg.c);
   const B = blobs(fg.mask, w, h, 6);
   const area = B.list.reduce((s, b) => s + b.area, 0);
-  // most of the frame changed for a while: the camera moved since the scan
+  // most of the view changed and stayed that way: the camera probably moved
   G.big = area > w * h * 0.45 ? G.big + dt : 0;
-  if (G.big > 3) { toast('The camera moved. Rescanning.', '', true); return rescan(); }
   const o = G.target, exact = !!CFG.exact;
   extra(exact ? netHTML(o) : '', 'net' + exact + o.t + o.n);
   const found = findRealDie(B, w, h, G.lastDie);
-  G.read = found ? { ...found.r, d: found.d, half: found.half } : null;
-  G.dieSeen = found ? found.d : null;
-  if (found) {
-    G.lastDie = [found.d.cx, found.d.cy];
+  const read = found && !found.unread;
+  G.read = read ? { ...found.r, d: found.d, half: found.half } : null;
+  G.dieSeen = found ? found.d : null; G.unread = found && found.unread ? (G.unread || 0) + dt : 0;
+  if (found) G.lastDie = [found.d.cx, found.d.cy];
+  if (read) {
     if (found.r.n === G.readN) G.readHold += dt; else { G.readN = found.r.n; G.readHold = 0; G.sizes = []; }
     G.sizes.push(found.r.die.size * 2 * found.half / 112);
   } else G.readHold = 0;
@@ -207,18 +225,24 @@ function place(img, w, h, dt) {
   for (let i = 0; i < B.lab.length; i += 3) { const L = B.lab[i]; if (L) { sum[L] = (sum[L] || 0) + G.stat[i]; cnt[L] = (cnt[L] || 0) + 1; } }
   const hand = B.list.some(b => b.area > w * h * 0.03 && (sum[b.id] || 0) / (cnt[b.id] || 1) < 15);
   tidyTable(fg, B, found ? { x: found.d.cx, y: found.d.cy, r: Math.max(found.d.bw, found.d.bh) * 1.6 } : null);
-  const lost = G.t - G.t0 > 7 && !found;
-  if (!found && G.cands.length && lost) say('I can’t read the die', 'Make sure it stands out from the table, has clear dots, and is lit well.');
-  else if (!found) say(exact ? `Put the die down: ${o.t} on top, ${o.n} toward the top of the phone` : 'Put the die down on the table', lost ? 'Can’t find it? The die should stand out from the table, and the phone mustn’t move.' : exact ? 'Copy the layout below and line it up square with the screen.' : 'Any way up. Keep it in view.');
+  const el = G.t - G.t0, tapHint = 'Or tap your die on the screen.';
+  let btns = [];
+  if (G.big > 4) { say('The view changed a lot', 'If the camera moved, tap Rescan table.'); btns.push({ label: 'Rescan table', alt: true, id: 'bRescan2', fn: rescan }); }
+  else if (!found) say(exact ? `Put the die down: ${o.t} on top, ${o.n} toward the top of the phone` : 'Put the die down on the table', el > 3 ? 'Tap your die on the screen so I know which one it is.' : exact ? 'Copy the layout below and line it up square with the screen.' : 'Any way up. Keep it in view.');
   else if (hand) say('Move your hand away', 'So I can see the die on its own.');
-  else if (exact && G.read.n !== o.t) say(`That’s a ${G.read.n} on top`, `I need ${o.t} on top, with ${o.n} facing the top of the phone.`);
+  else if (!read) say('I see your die but can’t read its dots', exact ? 'If it’s placed like the picture, tap “It’s set up right”. Less glare helps.' : 'What’s on top?');
+  else if (exact && G.read.n !== o.t) say(`I read a ${G.read.n} on top`, `I need ${o.t} on top, with ${o.n} facing the top of the phone. Misread? Tap “It’s set up right”.`);
   else say(exact ? `${o.t} on top. Nice.` : `A ${G.read.n} on top.`, exact ? `Make sure ${o.n} faces the top of the phone. Hold on…` : 'Hold on…', G.readHold / 0.6);
-  const cand = G.cands[0];
-  buttons((found || cand) && G.t - G.t0 > 5 ? [{ label: 'It’s set up right', alt: true, id: 'bManual', fn: () => lockDie(true) }] : []);
-  if (found && !hand && G.readHold >= 0.6 && (!exact || G.read.n === o.t)) lockDie(false);
+  if (found && !hand && (el > 4 || G.unread > 1.5 || (read && exact && G.read.n !== o.t && G.readHold > 1.5))) {
+    if (exact || read) btns.push({ label: 'It’s set up right', alt: true, id: 'bManual', fn: () => lockDie(true) });
+    else btns = btns.concat([1, 2, 3, 4, 5, 6].map(v => ({ label: String(v), id: 'bTop' + v, fn: () => lockDie(true, v) })));
+  }
+  buttons(btns, !exact && !read && found ? 'faces' : '');
+  if (read && !hand && G.readHold >= 0.6 && (!exact || G.read.n === o.t)) lockDie(false);
 }
-function lockDie(manual) {
+function lockDie(manual, topPick = 0) {
   const d = G.dieSeen || (G.cands && G.cands[0]); if (!d) return; G.dieSeen = d;
+  if (topPick) G.read = { n: topPick };
   G.dieSize = G.sizes.length ? G.sizes.slice(-8).reduce((a, b) => a + b, 0) / Math.min(8, G.sizes.length) : Math.sqrt(d.area);
   if (manual && !G.sizes.length) G.dieSize = Math.max(d.bw, d.bh) * 0.92;
   G.dieAt = [d.cx, d.cy];
@@ -316,17 +340,19 @@ function think() {
 function lift(img, w, h, dt) {
   // the die shows up again once the cup is lifted away
   const fg = foreground(img, bg), B = blobs(fg.mask, w, h, 6); G.fg = fg;
-  B.list = B.list.filter(b => Math.hypot(b.cx - G.cup.x, b.cy - G.cup.y) < G.cup.r * 2.2);
-  const found = findRealDie(B, w, h, [G.cup.x, G.cup.y]);
-  G.liftSeen = found ? { ...found.r, d: found.d, half: found.half } : null;
-  if (found) {
+  const tapped = G.tapAt && G.t - G.tapAt.t < 6, near = tapped ? [G.tapAt.x, G.tapAt.y] : [G.cup.x, G.cup.y];
+  if (!tapped) B.list = B.list.filter(b => Math.hypot(b.cx - G.cup.x, b.cy - G.cup.y) < G.cup.r * 2.2);
+  const found = findRealDie(B, w, h, near);
+  G.liftSeen = found && !found.unread ? { ...found.r, d: found.d, half: found.half } : null;
+  if (G.liftSeen) {
     if (found.r.n === G.liftN) G.liftHold += dt; else { G.liftN = found.r.n; G.liftHold = 0; }
-    if (G.liftHold >= 0.6) finish(found.r.n, 'seen');
+    if (G.liftHold >= 0.6) { if (found.r.unsure) { G.confirmN = found.r.n; setState('confirm'); } else finish(found.r.n, 'seen'); }
   } else G.liftHold = 0;
 }
 
 function finish(n, how) {
-  if (G.state !== 'reveal') return;
+  if (G.state !== 'reveal' && G.state !== 'confirm') return;
+  G.undo = { W8: Float64Array.from(W8), ai: CFG.ai, you: CFG.you, called: CFG.called, rounds: CFG.rounds };
   const right = n === G.guess;
   G.landed = n;
   if (right) { CFG.ai++; CFG.called++; } else CFG.you++;
@@ -367,13 +393,26 @@ function logic(dt) {
       else buttons([{ label: 'It landed on…', alt: true, id: 'bTell', fn: () => { G.manual = true; } }]);
       break;
     }
+    case 'confirm': {
+      say(`Is it a ${G.confirmN}?`, 'There’s some glare, so I want to be sure. Tap the number on top.');
+      buttons([{ label: `Yes, ${G.confirmN}`, id: 'bYes', fn: () => finish(G.confirmN, 'confirmed') }, ...[1, 2, 3, 4, 5, 6].filter(v => v !== G.confirmN).map(v => ({ label: String(v), alt: true, id: 'bC' + v, fn: () => finish(v, 'told') }))], 'faces');
+      break;
+    }
     case 'result': {
-      say(G.landed === G.guess ? 'The Eye takes this round.' : 'You take this round.', `It landed on ${G.landed}. I said ${G.guess} (${Math.round(G.conf * 100)}% sure).`);
+      if (G.fixing) say('What did it really land on?', 'Tap the number on top. I’ll fix the score and learn from the right one.');
+      else say(G.landed === G.guess ? 'The Eye takes this round.' : 'You take this round.', `It landed on ${G.landed}. I said ${G.guess} (${Math.round(G.conf * 100)}% sure).`);
       extra(oddsHTML(G.pred.probs, G.guess), 'odds-r');
-      buttons([{ label: 'Next round', id: 'bNext', fn: () => { G.manual = false; newRound(); } }]);
+      if (G.fixing) buttons([1, 2, 3, 4, 5, 6].map(v => ({ label: String(v), id: 'bFix' + v, fn: () => fixResult(v) })), 'faces');
+      else buttons([{ label: 'Next round', id: 'bNext', fn: () => { G.manual = false; G.fixing = false; newRound(); } }, { label: 'Wrong number?', alt: true, id: 'bWrongN', fn: () => { G.fixing = true; } }]);
       break;
     }
   }
+}
+// "Wrong number?": put the score and learning back, then score it with the right number
+function fixResult(n) {
+  if (!G.undo) return;
+  W8 = G.undo.W8; Object.assign(CFG, { ai: G.undo.ai, you: G.undo.you, called: G.undo.called, rounds: G.undo.rounds });
+  G.state = 'reveal'; G.fixing = false; finish(n, 'fixed');
 }
 function setHand(c) { CFG.chir = c; S24 = makeStates(c); save(); rescan(); }
 function rescan() { bg.reset(); Object.assign(G, { bgFrames: 0, stable: 0, prevB: null, stat: null, prevY: null, scanDims: null, forceScan: false, lastDie: null }); setState('scan'); }
@@ -396,11 +435,13 @@ function draw(t) {
   const st = G.state;
   if (DEBUG && G.fg && G.fg.mask) drawMask(G.fg);
   if (DEBUG && st === 'place') for (const c of G.cands || []) ringAt(toScr(c.cx, c.cy), lenScr(Math.max(c.bw, c.bh)) * 0.8, 'rgba(255,255,255,.5)', 1.5, [3, 4]);
+  if (G.tapAt && t - G.tapAt.t < 1.2) { const p = toScr(G.tapAt.x, G.tapAt.y), k = (t - G.tapAt.t) / 1.2; ringAt(p, lenScr(G.dieSize || 12) * (0.9 + k * 1.5), `rgba(255,196,58,${1 - k})`, 4); }
   if (st === 'place' && G.dieSeen) {
     const d = G.dieSeen, p = toScr(d.cx, d.cy), r = lenScr(Math.max(d.bw, d.bh)) * 0.85;
-    const good = G.read && (!CFG.exact || G.read.n === G.target.t);
+    const good = G.read && G.read.pips && (!CFG.exact || G.read.n === G.target.t);
+    if (!G.read) label('your die', p.x, p.y - r - 18, COL.eye, 16);
     ringAt(p, r + 6, good ? COL.gold : COL.eye, 3, good ? null : [6, 7]);
-    if (G.read) {
+    if (G.read && G.read.pips) {
       const k = 2 * G.read.half / 112;
       for (const q of G.read.pips) { const s = toScr(G.read.d.cx - G.read.half + q.x * k, G.read.d.cy - G.read.half + q.y * k); cx.fillStyle = good ? COL.gold : COL.eye; cx.beginPath(); cx.arc(s.x, s.y, 3.5, 0, 7); cx.fill(); }
       label(String(G.read.n), p.x + r + 22, p.y - r - 10, good ? COL.gold : COL.eye, 26);
@@ -475,11 +516,16 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // ---------- controls ----------
+cv.addEventListener('pointerdown', e => {
+  sfx.start();
+  if (G.state === 'place' || G.state === 'reveal') pickDie(e.clientX, e.clientY);
+});
 $('bX').onclick = () => { S.xray = !S.xray; $('bX').setAttribute('aria-pressed', S.xray); };
 $('bSnd').onclick = () => { sfx.start(); sfx.setOn(!sfx.on); $('bSnd').setAttribute('aria-pressed', sfx.on); };
 function syncSheet() {
   document.querySelectorAll('#sheet .seg[data-k]').forEach(seg => seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(String(CFG[seg.dataset.k]) === b.dataset.v))));
   const sm = summary(W8, CFG.dieMM), dirs = [['rolls toward the wall it hits', sm.dir.toward], ['rolls away from the wall it hits', sm.dir.away], ['rolls any direction', sm.dir.any]].sort((a, b) => b[1] - a[1]);
+  $('dieInfo').textContent = CFG.dieColor ? 'I know your die’s colour and find it by that.' : 'Not yet. Tap your die on the screen during a round.';
   $('brain').textContent = CFG.rounds ? `${CFG.rounds} round${CFG.rounds > 1 ? 's' : ''}, called ${CFG.called}. Best guess so far: your die tips over at about ${sm.tipCm.toFixed(0)} cm/s and ${dirs[0][0]} (${Math.round(dirs[0][1] * 100)}% sure).` : 'Nothing yet. Play a few rounds.';
 }
 document.querySelectorAll('#sheet .seg[data-k]').forEach(seg => seg.addEventListener('click', e => {
@@ -491,6 +537,7 @@ document.querySelectorAll('#sheet .seg[data-k]').forEach(seg => seg.addEventList
 $('bSet').onclick = () => { syncSheet(); $('sheet').classList.remove('hide'); };
 $('bClose').onclick = () => $('sheet').classList.add('hide');
 $('bRescan').onclick = () => { $('sheet').classList.add('hide'); rescan(); };
+$('bForgetDie').onclick = () => { CFG.dieColor = null; save(); syncSheet(); toast('Forgot your die. Tap it next time.', '', true); };
 $('bForget').onclick = () => { W8 = prior(); Object.assign(CFG, { rounds: 0, called: 0, ai: 0, you: 0 }); save(); scoreUI(); syncSheet(); };
 $('bFlip').onclick = () => { $('sheet').classList.add('hide'); startCam(see.facing === 'user' ? 'environment' : 'user').then(rescan).catch(showErr); };
 async function startCam(facing) {
@@ -523,4 +570,4 @@ document.addEventListener('visibilitychange', () => {
   keepAwake(); if (video.paused && video.srcObject) video.play().catch(() => {});
 });
 if (DEBUG) $('debugBox').classList.remove('hide');
-window.__cupped = { G, CFG, S, see, bg, get W8() { return W8; }, setState, newRound, rescan, finish, think, summary: () => summary(W8, CFG.dieMM) };
+window.__cupped = { G, CFG, S, see, bg, toScr, get W8() { return W8; }, setState, newRound, rescan, finish, think, summary: () => summary(W8, CFG.dieMM) };

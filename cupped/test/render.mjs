@@ -24,7 +24,7 @@ export function table(img, kind = 'wood', ox = 0, oy = 0) {
   }
 }
 // top face of a die seen from above
-export function drawDie(img, { x, y, size, rot = 0, n = 1, body = [244, 242, 236], pip = [22, 22, 26], light = 1 }) {
+export function drawDie(img, { x, y, size, rot = 0, n = 1, body = [244, 242, 236], pip = [22, 22, 26], light = 1, glare = null }) {
   const hs = size / 2, rr = hs * 0.18, c = Math.cos(rot), s = Math.sin(rot), pr = hs * 0.19, off = hs * 0.52;
   const pips = PIPS[n].map(([u, v]) => [x + (u * off) * c - (v * off) * s, y + (u * off) * s + (v * off) * c]);
   const R = hs * 1.5;
@@ -35,6 +35,7 @@ export function drawDie(img, { x, y, size, rot = 0, n = 1, body = [244, 242, 236
     const a = cov(d); if (!a) return null;
     let col = body.map(v => v * light * (0.92 + 0.08 * (1 - (dx + dy) / (2 * hs))));
     for (const [cx, cy] of pips) { const pa = cov(Math.hypot(px - cx, py - cy) - pr); if (pa) col = col.map((v, j) => v * (1 - pa) + pip[j] * light * pa); }
+    if (glare) { const [gx, gy, gr, ga] = glare, dd = Math.hypot((px - x - gx * hs) / 1.6, py - y - gy * hs) / (gr * hs); if (dd < 1) { const k = ga * (1 - dd * dd); col = col.map(v => v * (1 - k) + 255 * k); } }
     return [col, a];
   });
 }

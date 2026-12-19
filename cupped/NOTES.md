@@ -33,3 +33,12 @@ Reported: scan wouldn't finish top-down; it looked at everything but the die; co
 - Cup found and tracked by its rim (outline pixels vote for the centre), so a hand on top that matches the table colour doesn't matter.
 - `?debug` tints what the camera counts as "not table" and shows motion/noise/shift.
 - Tests: `cupped/test/stress.test.mjs` (grain σ8, wobble, bumps, ghost die, skin-tone hand on red/white cups on wood/beige) all pass; hard-case video through the real page called 5 at 99.6%.
+
+## Fix round 2 (2026-12-19): "worked once, now it scans everything but my high-contrast die"
+Causes found: (1) shiny dice: glare spots looked like extra pips, failing the symmetry check; (2) the self-updating table absorbed the die itself after 2.5 s of not reading it; (3) the bottom panel swallowed taps over the lower screen.
+- Tap your die once: it reads it there and saves its colour (Settings > Your die > Forget). From then on it's found by colour every round, even if it was on the table during the scan.
+- Pip reading tries dark-on-light and light-on-dark, and picks the subset of spots that forms a real face (drops up to 2 glare spots; uneven pip sizes and spots tinted toward the die colour count as glare). A "double" (two blurred pips) needs a matching double opposite it.
+- Unsure reads (dropped spots, uneven sizes, polarities disagree) ask "Is it a N?" instead of scoring. Result screen has "Wrong number?" which restores score + learning and re-scores.
+- Die-shaped things are never folded into the table; no automatic rescan on big changes (a "Rescan table" button appears instead). Rotation change still rescans.
+- Panel/HUD let taps through to the camera view except on buttons.
+- Tests: `cupped/test/color.test.mjs`: 7 die colours × 5 tables: matte 97.1% right, 0 confidently wrong; harsh glare on every die: 0/210 confidently wrong (flagged instead). Tap flow with a red die that was in the scan: picked, read, round called; round 2 found by colour without a tap; glare reveal → "Is it a …?"; fix-it restores score.

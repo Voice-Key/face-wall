@@ -204,32 +204,124 @@ export function readPips(crop) {
   // shrink a little so the die's shaded edges don't look like pips
   const er = Math.max(1, Math.round(size * 0.07));
   const inner = erode(dm, w, h, er);
-  const body = []; for (let i = 0; i < n; i++) if (inner[i]) body.push(c.Y[i]);
-  const yb = median(body);
-  const dark = yb > 100, D = Math.max(28, (dark ? yb : 255 - yb) * 0.3);
-  const pm = new Uint8Array(n);
-  for (let i = 0; i < n; i++) if (inner[i]) pm[i] = dark ? (c.Y[i] < yb - D ? 1 : 0) : (c.Y[i] > yb + D ? 1 : 0);
-  const P = blobs(pm, w, h, 2).list.filter(b => {
-    const f = b.area / area, asp = b.bw / b.bh;
-    return f > 0.003 && f < 0.13 && asp > 0.4 && asp < 2.5;
-  });
-  // two pips blurred together count as two
-  const med = P.length ? median(P.map(b => b.area)) : 0;
-  let count = 0; const pips = [];
-  for (const b of P) { const k = P.length < 6 && b.area > 2.1 * med && P.length > 1 ? 2 : 1; count += k; pips.push({ x: b.cx, y: b.cy, k }); }
-  // every real die face is symmetric about its centre: each pip has a twin opposite it
-  // (or is the middle pip). Fingers, cup edges and crumbs almost never are.
+  const bodyY = [], bodyU = [], bodyV = []; for (let i = 0; i < n; i++) if (inner[i]) { bodyY.push(c.Y[i]); bodyU.push(c.U[i]); bodyV.push(c.V[i]); }
+  const yb = median(bodyY), ub = median(bodyU), vb = median(bodyV);
+  const color = { Y: yb, Un: 128 * ub / (yb + 24), Vn: 128 * vb / (yb + 24) };
   let mx = 0, my = 0, mw = 0; for (let i = 0; i < n; i++) if (dm[i]) { mx += i % w; my += (i / w) | 0; mw++; }
-  const cx = mx / mw, cy = my / mw, tol = size * 0.16;
-  const sym = pips.every(p => {
-    if (Math.hypot(p.x - cx, p.y - cy) > size * 0.62) return false;
-    if (count === 1) return Math.hypot(p.x - cx, p.y - cy) < size * 0.18;
-    if (p.k === 2) return true;
-    const rx = 2 * cx - p.x, ry = 2 * cy - p.y;
-    return Math.hypot(rx - p.x, ry - p.y) < tol || pips.some(q => q !== p && Math.hypot(q.x - rx, q.y - ry) < tol);
-  });
-  return { n: count, pips, die: { cx, cy, size }, sym, ok: count >= 1 && count <= 6 && sym };
+  const cx = mx / mw, cy = my / mw;
+  // Try dark pips (white/light die) and bright pips (coloured/dark die); keep whichever
+  // gives a real die face. Shiny dice add glare spots: those get dropped if what's left
+  // is a proper face.
+  const tryPolarity = darkPips => {
+    const D = Math.max(26, (darkPips ? yb : 255 - yb) * 0.28);
+    const pm = new Uint8Array(n);
+    for (let i = 0; i < n; i++) if (inner[i]) pm[i] = darkPips ? (c.Y[i] < yb - D ? 1 : 0) : (c.Y[i] > yb + D ? 1 : 0);
+    const PB = blobs(pm, w, h, 2);
+    const P = PB.list.filter(b => { const f = b.area / area, asp = b.bw / b.bh, fill = b.area / (b.bw * b.bh); return f > 0.003 && f < 0.13 && asp > 0.4 && asp < 2.5 && fill > 0.45; });
+    // each spot's average colour: glare is tinted by the die's own colour, paint isn't
+    const acc = new Map(P.map(b => [b.id, [0, 0, 0]]));
+    for (let i = 0; i < n; i++) { const e = acc.get(PB.lab[i]); if (e) { e[0] += c.Un[i]; e[1] += c.Vn[i]; e[2]++; } }
+    for (const b of P) { const e = acc.get(b.id); b.un = e[0] / e[2]; b.vn = e[1] / e[2]; }
+    return bestFace(P, cx, cy, size, color);
+  };
+  const a = yb > 60 ? tryPolarity(true) : null, b = yb < 200 ? tryPolarity(false) : null;
+  let face = a && a.ok ? a : b && b.ok ? b : (a || b || { n: 0, pips: [], ok: false });
+  if (a && a.ok && b && b.ok) face = a.spread <= b.spread ? a : b; // both look valid: the more even-sized set wins
+  // unsure: it had to ignore spots, the pip sizes are uneven, or the two polarities disagree
+  const unsure = !face.ok || (face.dropped || 0) > 0 || (face.spread || 0) > 0.3 || !!(a && a.ok && b && b.ok && a.n !== b.n);
+  return { n: face.n, pips: face.pips, die: { cx, cy, size, color }, sym: face.ok, dropped: face.dropped || 0, unsure, ok: face.ok };
 }
+
+// Pick the subset of spots that forms a real die face: 1-6 pips, all inside the face,
+// similar sizes, and point-symmetric about the die's centre. Drops up to 2 odd spots.
+function bestFace(P, cx, cy, size, body = null) {
+  if (!P.length) return { n: 0, pips: [], ok: false };
+  const med = median(P.map(b => b.area));
+  const pipsOf = set => { const sm = median(set.map(b => b.area)); return set.map(b => ({ x: b.cx, y: b.cy, k: set.length < 6 && set.length > 1 && b.area > 2.1 * sm ? 2 : 1, area: b.area })); };
+  const valid = pips => {
+    const count = pips.reduce((s, p) => s + p.k, 0);
+    if (count < 1 || count > 6) return null;
+    const tol = size * 0.19;
+    for (const p of pips) {
+      if (Math.hypot(p.x - cx, p.y - cy) > size * 0.62) return null;
+      if (count === 1) { if (Math.hypot(p.x - cx, p.y - cy) > size * 0.2) return null; continue; }
+      const rx = 2 * cx - p.x, ry = 2 * cy - p.y;
+      // two pips blurred together only happens on a 6, and then on both sides: a "double"
+      // needs a matching double opposite it (glare stuck to one pip doesn't)
+      if (p.k === 2) { if (!pips.some(q => q !== p && q.k === 2 && Math.hypot(q.x - rx, q.y - ry) < tol * 1.3)) return null; continue; }
+      if (!(Math.hypot(rx - p.x, ry - p.y) < tol || pips.some(q => q !== p && Math.hypot(q.x - rx, q.y - ry) < tol))) return null;
+    }
+    const ar = pips.map(p => p.area / p.k), m = ar.reduce((s, v) => s + v, 0) / ar.length;
+    const spread = Math.sqrt(ar.reduce((s, v) => s + (v - m) ** 2, 0) / ar.length) / (m || 1);
+    if (pips.length > 1 && spread > 0.6) return null;
+    return { n: count, pips, spread };
+  };
+  // a spot much bigger than the others, or tinted toward the die's colour, is probably glare
+  const sus = P.map(b => {
+    const others = P.filter(q => q !== b), om = others.length ? median(others.map(q => q.area)) : b.area;
+    let v = Math.min(2, Math.max(0, (b.area / om - 2.2) / 0.8));
+    if (body && others.length >= 2 && b.un != null) {
+      const ou = median(others.map(q => q.un)), ov = median(others.map(q => q.vn));
+      const toBody = Math.hypot(body.Un - ou, body.Vn - ov) || 1;
+      // how far this spot sits from the other spots, in the direction of the body colour
+      const along = ((b.un - ou) * (body.Un - ou) + (b.vn - ov) * (body.Vn - ov)) / toBody;
+      if (toBody > 12) v += Math.min(2, Math.max(0, (along / toBody - 0.12) / 0.1));
+    }
+    return v;
+  });
+  // every way of dropping up to 2 spots; best = most pips, minus glare-like spots kept
+  let best = null;
+  const consider = idx => {
+    const set = idx.map(i => P[i]), v = valid(pipsOf(set)); if (!v) return;
+    const keptSus = idx.reduce((a, i) => a + sus[i], 0), droppedClean = P.reduce((a, _, i) => a + (idx.includes(i) ? 0 : 1 - Math.min(1, sus[i])), 0);
+    const strong = idx.reduce((a, i) => a + (sus[i] >= 1 ? sus[i] : 0), 0); // only clearly glare-like spots count against
+    // real faces have evenly sized pips: uneven sets (glare mixed in) lose points fast
+    const score = v.n - strong * 3 - (P.length - idx.length) * 0.15 - 8 * Math.max(0, v.spread - 0.2);
+    if (!best || score > best.score) best = { ...v, score, dropped: P.length - idx.length };
+  };
+  const all = P.map((_, i) => i);
+  consider(all);
+  if (P.length <= 9) {
+    for (let i = 0; i < P.length; i++) consider(all.filter(k => k !== i));
+    for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) consider(all.filter(k => k !== i && k !== j));
+  }
+  return best ? { ...best, ok: true } : { n: P.length, pips: pipsOf(P), ok: false };
+}
+
+// ---------- finding the die by its colour ----------
+// After the player taps their die once, it's found by colour anywhere on the table, even
+// if it was sitting there during the scan.
+export function colorMask(img, model, box = null) {
+  const c = ycc(img), w = c.w, h = c.h, m = new Uint8Array(w * h);
+  const x0 = box ? Math.max(0, box[0] | 0) : 0, y0 = box ? Math.max(0, box[1] | 0) : 0, x1 = box ? Math.min(w, Math.ceil(box[2])) : w, y1 = box ? Math.min(h, Math.ceil(box[3])) : h;
+  const lowChroma = Math.abs(model.Un) + Math.abs(model.Vn) < 14; // white/grey/black dice: lean on brightness
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const i = y * w + x, dC = Math.abs(c.Un[i] - model.Un) + Math.abs(c.Vn[i] - model.Vn), dY = Math.abs(c.Y[i] - model.Y) / Math.max(40, model.Y);
+    m[i] = dC < model.T && dY < (lowChroma ? 0.22 : 0.5) ? 1 : 0;
+  }
+  return close3(close3(m, w, h), w, h); // fill the pip holes
+}
+export function findByColor(img, model, near, dieSize, maxN = 3) {
+  const w = img.width, h = img.height, R = near ? Math.max(40, dieSize * 12) : 0;
+  const m = colorMask(img, model, near ? [near[0] - R, near[1] - R, near[0] + R, near[1] + R] : null);
+  const exp = dieSize ? dieSize * dieSize : null;
+  return blobs(m, w, h, 6).list.filter(b => {
+    const fill = b.area / (b.bw * b.bh), asp = b.bw / b.bh;
+    if (fill < 0.4 || asp < 0.5 || asp > 2) return false;
+    return exp ? b.area > exp * 0.3 && b.area < exp * 3 : b.area > 10 && b.area < w * h * 0.03;
+  }).map(b => ({ ...b, byColor: true, score: -(near ? Math.hypot(b.cx - near[0], b.cy - near[1]) / Math.max(4, dieSize || 10) : 0) - (exp ? Math.abs(Math.log(b.area / exp)) : 0) }))
+    .sort((a, b) => b.score - a.score).slice(0, maxN);
+}
+// colour model from a die that readPips found in a crop, with how far it is from the table
+export function dieModel(crop, read) {
+  const c = ycc(crop), w = c.w, h = c.h, tb = [];
+  for (let x = 0; x < w; x += 2) for (const y of [0, h - 1]) tb.push(y * w + x);
+  for (let y = 0; y < h; y += 2) for (const x of [0, w - 1]) tb.push(y * w + x);
+  const tUn = median(tb.map(i => c.Un[i])), tVn = median(tb.map(i => c.Vn[i])), col = read.die.color;
+  const sep = Math.abs(col.Un - tUn) + Math.abs(col.Vn - tVn);
+  return { Y: col.Y, Un: col.Un, Vn: col.Vn, T: Math.max(8, Math.min(30, sep * 0.5)), sep };
+}
+
 function erode(m, w, h, r) {
   let a = m;
   for (let k = 0; k < r; k++) {
