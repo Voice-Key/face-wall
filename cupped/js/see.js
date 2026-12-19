@@ -209,6 +209,14 @@ export function readPips(crop) {
   const color = { Y: yb, Un: 128 * ub / (yb + 24), Vn: 128 * vb / (yb + 24) };
   let mx = 0, my = 0, mw = 0; for (let i = 0; i < n; i++) if (dm[i]) { mx += i % w; my += (i / w) | 0; mw++; }
   const cx = mx / mw, cy = my / mw;
+  // how the die is turned on the table: the angle of the tightest square around it (-45..45 degrees)
+  const edge = []; for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; if (dm[i] && (!dm[i - 1] || !dm[i + 1] || !dm[i - w] || !dm[i + w])) edge.push([x - cx, y - cy]); }
+  let angle = 0, bestA = 1e9;
+  for (let d = -45; d < 45; d += 2) {
+    const r = d * Math.PI / 180, c_ = Math.cos(r), s_ = Math.sin(r); let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
+    for (const [x, y] of edge) { const u = x * c_ + y * s_, v = -x * s_ + y * c_; if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; }
+    const A = (u1 - u0) * (v1 - v0); if (A < bestA) { bestA = A; angle = d; }
+  }
   // Try dark pips (white/light die) and bright pips (coloured/dark die); keep whichever
   // gives a real die face. Shiny dice add glare spots: those get dropped if what's left
   // is a proper face.
@@ -229,7 +237,7 @@ export function readPips(crop) {
   if (a && a.ok && b && b.ok) face = a.spread <= b.spread ? a : b; // both look valid: the more even-sized set wins
   // unsure: it had to ignore spots, the pip sizes are uneven, or the two polarities disagree
   const unsure = !face.ok || (face.dropped || 0) > 0 || (face.spread || 0) > 0.3 || !!(a && a.ok && b && b.ok && a.n !== b.n);
-  return { n: face.n, pips: face.pips, die: { cx, cy, size, color }, sym: face.ok, dropped: face.dropped || 0, unsure, ok: face.ok };
+  return { n: face.n, pips: face.pips, die: { cx, cy, size, color, angle }, sym: face.ok, dropped: face.dropped || 0, unsure, ok: face.ok };
 }
 
 // Pick the subset of spots that forms a real die face: 1-6 pips, all inside the face,
@@ -291,19 +299,23 @@ function bestFace(P, cx, cy, size, body = null) {
 // ---------- finding the die by its colour ----------
 // After the player taps their die once, it's found by colour anywhere on the table, even
 // if it was sitting there during the scan.
-export function colorMask(img, model, box = null) {
+// relax: seen through a hazy see-through cup the colour fades toward grey but keeps its hue,
+// so match the hue direction (within ~10°) and allow it 40-130% as strong.
+export function colorMask(img, model, box = null, relax = false) {
   const c = ycc(img), w = c.w, h = c.h, m = new Uint8Array(w * h);
+  const mag = Math.hypot(model.Un, model.Vn), useRelax = relax && mag >= 40;
   const x0 = box ? Math.max(0, box[0] | 0) : 0, y0 = box ? Math.max(0, box[1] | 0) : 0, x1 = box ? Math.min(w, Math.ceil(box[2])) : w, y1 = box ? Math.min(h, Math.ceil(box[3])) : h;
   const lowChroma = Math.abs(model.Un) + Math.abs(model.Vn) < 14; // white/grey/black dice: lean on brightness
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
     const i = y * w + x, dC = Math.abs(c.Un[i] - model.Un) + Math.abs(c.Vn[i] - model.Vn), dY = Math.abs(c.Y[i] - model.Y) / Math.max(40, model.Y);
+    if (useRelax) { const u = c.Un[i], v = c.Vn[i], mg = Math.hypot(u, v), cs = (u * model.Un + v * model.Vn) / (mg * mag + 1e-6), k = mg / mag; m[i] = cs > 0.985 && k > 0.4 && k < 1.3 && dY < 0.6 ? 1 : 0; continue; }
     m[i] = dC < model.T && dY < (lowChroma ? 0.22 : 0.5) ? 1 : 0;
   }
   return close3(close3(m, w, h), w, h); // fill the pip holes
 }
-export function findByColor(img, model, near, dieSize, maxN = 3) {
-  const w = img.width, h = img.height, R = near ? Math.max(40, dieSize * 12) : 0;
-  const m = colorMask(img, model, near ? [near[0] - R, near[1] - R, near[0] + R, near[1] + R] : null);
+export function findByColor(img, model, near, dieSize, maxN = 3, relax = false, reach = 12) {
+  const w = img.width, h = img.height, R = near ? Math.max(40, dieSize * reach) : 0;
+  const m = colorMask(img, model, near ? [near[0] - R, near[1] - R, near[0] + R, near[1] + R] : null, relax);
   const exp = dieSize ? dieSize * dieSize : null;
   return blobs(m, w, h, 6).list.filter(b => {
     const fill = b.area / (b.bw * b.bh), asp = b.bw / b.bh;
@@ -417,6 +429,13 @@ export function findCup(mask, w, h, near, dieSize) {
   const f = inl.length >= 12 ? fitCircle(inl) : null;
   if (f && Math.abs(f.r - best.r) < best.r * 0.25 && Math.hypot(f.x - best.x, f.y - best.y) < best.r * 0.3) { best.x = f.x; best.y = f.y; best.r = f.r; inl = onCircle(pts, best.x, best.y, best.r); best.cov = coverage(inl, best.x, best.y); }
   return { ...best, ok: best.cov >= 0.45, fill: best.cov };
+}
+
+// How much of a circle of radius r around (x, y) has rim on it: used to spot a lifted
+// cup, which looks bigger from above because it's closer to the camera.
+export function rimCoverage(mask, w, h, x, y, r) {
+  const pts = rimPoints(mask, w, h, x - r * 1.2, y - r * 1.2, x + r * 1.2, y + r * 1.2);
+  return coverage(onCircle(pts, x, y, r), x, y);
 }
 
 // Follow the cup from frame to frame (radius known). pred = where it should be now.

@@ -82,12 +82,15 @@ export function dirOdds(nx, ny, dir) {
 }
 
 // Spread the 24-state probability P through the hits with physics setting p.
-export function propagate(S, start, hits, p, kicks = 0) {
+export function propagate(S, start, hits, p, kicks = 0, yaw = 0) {
   let P = Float64Array.from(start);
+  const cy = Math.cos(-yaw), sy = Math.sin(-yaw);
   for (const h of hits) {
     // a shove from behind tips a die less easily than a slam into the wall (learned)
     const sl = h.slam ?? 1, vEff = h.vn * (sl + (1 - sl) * (p.shove ?? 1));
-    const pk = rollOdds(vEff, p.vTip), w = dirOdds(h.ux ?? h.nx, h.uy ?? h.ny, p.dir);
+    // push direction in the die's own frame (it may sit turned a little)
+    const ux0 = h.ux ?? h.nx, uy0 = h.uy ?? h.ny, ux = ux0 * cy - uy0 * sy, uy = ux0 * sy + uy0 * cy;
+    const pk = rollOdds(vEff, p.vTip), w = dirOdds(ux, uy, p.dir);
     const Q = new Float64Array(S.n);
     for (let s = 0; s < S.n; s++) {
       const ps = P[s]; if (ps < 1e-12) continue;
@@ -135,12 +138,15 @@ export const STARTS = [[[0, 0], 0.4], [[0.45, 0], 0.15], [[-0.45, 0], 0.15], [[0
 // Returns the blended odds for each number and each setting's own odds (for learning).
 export function predict(S, round, weights) {
   const per = new Float64Array(GRID.length * 6);
+  // if we saw where the die sat under the cup, start there (with a little wiggle room)
+  const Reff = Math.max(0.3, round.R - 0.6), of = round.off ? [round.off[0] / Reff, round.off[1] / Reff] : null;
+  const starts = of ? [[of, 0.5], [[of[0] + 0.12, of[1]], 0.125], [[of[0] - 0.12, of[1]], 0.125], [[of[0], of[1] + 0.12], 0.125], [[of[0], of[1] - 0.12], 0.125]] : STARTS;
   for (const yScale of AXES.yScale) {
-    const sims = STARTS.map(([st, ws]) => [simulate(round.traj, { R: round.R, yScale, start: st, g: round.g }).hits, ws]);
+    const sims = starts.map(([st, ws]) => [simulate(round.traj, { R: round.R, yScale, start: [st[0], st[1] * yScale], g: round.g }).hits, ws]);
     GRID.forEach((p, j) => {
       if (p.yScale !== yScale) return;
       for (const [hits, ws] of sims) {
-        const tp = topProbs(S, propagate(S, round.start, hits, p, round.kicks || 0));
+        const tp = topProbs(S, propagate(S, round.start, hits, p, round.kicks || 0, round.yaw || 0));
         for (let f = 0; f < 6; f++) per[j * 6 + f] += ws * tp[f];
       }
     });

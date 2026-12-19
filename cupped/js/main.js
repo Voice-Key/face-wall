@@ -1,7 +1,8 @@
 // CUPPED: slide a cup over a die; the camera tracks the cup, the physics guesses the die.
 import { makeStates, eastFor, PIPS } from './die.js?v=1';
-import { simulate, propagate, topProbs, predict, learn, prior, summary, GRID, gFor } from './physics.js?v=1';
-import { See, Background, foreground, blobs, dieCandidates, readPips, findCup, trackCup, blockMeans, motion, findByColor, dieModel } from './see.js?v=3';
+import { simulate, propagate, topProbs, predict, learn, prior, summary, GRID, gFor } from './physics.js?v=2';
+import * as D3 from './dice3d.js?v=1';
+import { See, Background, foreground, blobs, dieCandidates, readPips, findCup, trackCup, blockMeans, motion, findByColor, dieModel, rimCoverage } from './see.js?v=4';
 import { Sfx, Clacks } from './audio.js?v=1';
 
 const Q = new URLSearchParams(location.search), DEBUG = Q.has('debug');
@@ -12,11 +13,36 @@ const COL = { cream: '#f8eddb', eye: '#43e4ff', gold: '#ffc43a', cup: '#ff5b4f',
 
 // ---------- saved settings + what it has learned (this device only) ----------
 const KEY = 'cupped.v1';
-const DEF = { chir: 0, dieMM: 16, exact: 1, mic: 0, dieColor: null, weights: null, rounds: 0, called: 0, ai: 0, you: 0 };
+const DEF = { chir: 0, dieMM: 16, exact: 1, mic: 0, train: 0, alpha: 0.75, trainRounds: 0, dieColor: null, cloud: null, weights: null, rounds: 0, called: 0, ai: 0, you: 0 };
 let CFG = (() => { try { return { ...DEF, ...(JSON.parse(localStorage.getItem(KEY)) || {}) }; } catch (e) { return { ...DEF }; } })();
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ ...CFG, weights: Array.from(W8) })); } catch (e) {} };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ ...CFG, weights: Array.from(W8), cloud: CLOUD })); } catch (e) {} };
 let W8 = Array.isArray(CFG.weights) && CFG.weights.length === GRID.length ? Float64Array.from(CFG.weights) : prior();
 let S24 = makeStates(CFG.chir || 1);
+// the 3D physics brain: 48 candidate settings for your table, die and cup, with trust weights
+const K3 = 48;
+let CLOUD = CFG.cloud && Array.isArray(CFG.cloud.ps) && CFG.cloud.ps.length === K3 ? CFG.cloud : D3.initParticles(K3, 7);
+const isExact = () => !!CFG.exact && !CFG.train;
+
+// 3D simulations run in a Web Worker (falls back to the page if workers aren't available)
+let worker = null, jobId = 0;
+function getWorker() {
+  if (worker === null) { try { worker = new Worker('js/worker.js?v=3', { type: 'module' }); worker.onerror = () => { worker = false; }; } catch (e) { worker = false; } }
+  return worker || null;
+}
+function run3D(job) {
+  const w = getWorker();
+  if (!w) return new Promise(res => setTimeout(() => res(D3.runJob(job, p => { G.simProgress = p; })), 30));
+  return new Promise((res, rej) => {
+    const id = ++jobId, to = setTimeout(() => { w.removeEventListener('message', on); rej(new Error('timeout')); }, 40000);
+    const on = e => {
+      if (e.data.id !== id) return;
+      if (e.data.progress != null) G.simProgress = e.data.progress;
+      if (e.data.done) { clearTimeout(to); w.removeEventListener('message', on); res(e.data); }
+      if (e.data.error) { clearTimeout(to); w.removeEventListener('message', on); rej(new Error(e.data.error)); }
+    };
+    w.addEventListener('message', on); w.postMessage({ id, job });
+  });
+}
 
 const LINES = {
   calm: ['Smooth. I like smooth.', 'Easy to follow.', 'Gentle. Thanks.'],
@@ -209,7 +235,7 @@ function place(img, w, h, dt) {
   const area = B.list.reduce((s, b) => s + b.area, 0);
   // most of the view changed and stayed that way: the camera probably moved
   G.big = area > w * h * 0.45 ? G.big + dt : 0;
-  const o = G.target, exact = !!CFG.exact;
+  const o = G.target, exact = isExact();
   extra(exact ? netHTML(o) : '', 'net' + exact + o.t + o.n);
   const found = findRealDie(B, w, h, G.lastDie);
   const read = found && !found.unread;
@@ -232,7 +258,7 @@ function place(img, w, h, dt) {
   else if (hand) say('Move your hand away', 'So I can see the die on its own.');
   else if (!read) say('I see your die but can’t read its dots', exact ? 'If it’s placed like the picture, tap “It’s set up right”. Less glare helps.' : 'What’s on top?');
   else if (exact && G.read.n !== o.t) say(`I read a ${G.read.n} on top`, `I need ${o.t} on top, with ${o.n} facing the top of the phone. Misread? Tap “It’s set up right”.`);
-  else say(exact ? `${o.t} on top. Nice.` : `A ${G.read.n} on top.`, exact ? `Make sure ${o.n} faces the top of the phone. Hold on…` : 'Hold on…', G.readHold / 0.6);
+  else say(exact ? `${o.t} on top. Nice.` : `A ${G.read.n} on top${CFG.train ? ' (training)' : ''}.`, exact ? `Make sure ${o.n} faces the top of the phone. Hold on…` : 'Hold on…', G.readHold / 0.6);
   if (found && !hand && (el > 4 || G.unread > 1.5 || (read && exact && G.read.n !== o.t && G.readHold > 1.5))) {
     if (exact || read) btns.push({ label: 'It’s set up right', alt: true, id: 'bManual', fn: () => lockDie(true) });
     else btns = btns.concat([1, 2, 3, 4, 5, 6].map(v => ({ label: String(v), id: 'bTop' + v, fn: () => lockDie(true, v) })));
@@ -248,14 +274,17 @@ function lockDie(manual, topPick = 0) {
   G.dieAt = [d.cx, d.cy];
   // starting odds over the 24 ways the die can sit
   const P = new Float64Array(24), o = G.target;
-  if (CFG.exact) {
+  // how the die is turned (screen degrees -> table-frame radians: screen y points down)
+  G.startYaw = -((G.read && G.read.die && G.read.die.angle) || 0) * Math.PI / 180;
+  if (isExact()) {
     const i = S24.find(o); P[i] = 0.88;
     let k = S24.list[i]; for (let s = 0; s < 3; s++) { k = { t: k.t, n: k.e, e: 7 - k.n }; P[S24.find(k)] += 0.04; }
   } else {
     const t = G.read ? G.read.n : G.readN || 1;
     S24.list.forEach((s, i) => { if (s.t === t) P[i] = 0.25; });
   }
-  G.start = P; G.startTop = CFG.exact ? o.t : (G.read ? G.read.n : G.readN);
+  G.start = P; G.startTop = isExact() ? o.t : (G.read ? G.read.n : G.readN);
+  G.starts3 = []; P.forEach((w, i) => { if (w > 0.001) G.starts3.push({ o: S24.list[i], w }); });
   sfx.lock(); toast(manual ? 'Okay, trusting you.' : 'Got it.', 'gold', true);
   setState('cover');
 }
@@ -271,6 +300,11 @@ function cover(img, w, h, dt) {
   buttons([]);
   if (G.coverHold >= 0.5) {
     G.cup = { x: c.x, y: c.y, r: c.r }; G.R = c.r / G.dieSize; G.v = [0, 0];
+    // where the die sits under the cup (table frame, die widths): we saw it before the cup came down
+    let ox = (G.dieAt[0] - c.x) / G.dieSize, oy = -(G.dieAt[1] - c.y) / G.dieSize; const om = Math.hypot(ox, oy), lim = Math.max(0, G.R - 0.85);
+    if (om > lim) { ox *= lim / om; oy *= lim / om; }
+    G.startOff = [ox, oy];
+    Object.assign(G, { lifts: 0, liftT: [], bigger: 0, lastLift: -9, sightings: [], sightRaw: 0, frameN: 0, liftProbe: 0 });
     G.traj = [{ t: see.frameT, x: c.x / G.dieSize, y: c.y / G.dieSize }]; G.trail = [];
     clacks?.reset(); G.clackCount = 0; sfx.quiet = !!clacks?.on;
     setState('shuffle'); toast('Slide away. I’m watching the cup.', 'eye', true);
@@ -297,6 +331,29 @@ function shuffle(img, w, h, dt) {
   if (G.lost > 1) say('I lost the cup', 'Keep it on the table and in view.');
   else say(G.still > 0.25 ? 'Let go…' : 'Slide the cup around', G.still > 0.25 ? 'Hold still and I’ll make my call.' : 'Keep it on the table. When you’re done, stop and let go.', G.still > 0.25 ? G.still / 1.3 : null);
   buttons([{ label: 'Guess now', alt: true, id: 'bGuess', fn: think }]);
+  // a lifted cup is closer to the camera, so its rim looks bigger (and the normal-size fit gets worse)
+  G.frameN++;
+  if (G.frameN % 2 === 0) {
+    let big = 0, bx = c.x, by = c.y;
+    for (const k of [1.09, 1.18]) { const b = trackCup(fg.mask, w, h, [c.x, c.y], c.r * k); if (b.cov > big) { big = b.cov; bx = b.x; by = b.y; } }
+    G.liftProbe = Math.max(G.liftProbe || 0, big - r.cov);
+    G.bigger = big > r.cov + 0.15 && big > 0.4 ? G.bigger + 1 : 0;
+    if (G.bigger >= 2 && G.t - G.lastLift > 0.8) { G.lifts++; G.lastLift = G.t; G.liftT.push(see.frameT - G.traj[0].t); toast('You lifted the cup. That scrambles it.', '', true); }
+    if (G.bigger) { c.x = bx; c.y = by; G.lost = 0; }   // keep following it while it's up
+  }
+  // training with a see-through cup: any clear look at the die mid-move is extra evidence
+  if (CFG.train && CFG.dieColor && G.frameN % 3 === 0) {
+    const cand = findByColor(img, CFG.dieColor, [c.x, c.y], G.dieSize, 2, true, c.r / G.dieSize + 1).find(b => Math.hypot(b.cx - c.x, b.cy - c.y) < c.r * 0.85);
+    if (cand) {
+      const half = Math.max(cand.bw, cand.bh) * 1.05 + 2, rr = readPips(see.crop(cand.cx, cand.cy, half, 112)), tt = see.frameT - G.traj[0].t, last = G.sightings[G.sightings.length - 1];
+      // two reads in a row must agree (one glare misread shouldn't count); keep the latest of each run
+      if (rr.ok && !rr.unsure) {
+        const at = { t: tt, top: rr.n, off: [(cand.cx - c.x) / G.dieSize, -(cand.cy - c.y) / G.dieSize], ang: rr.die?.angle || 0 };
+        if (rr.n === G.sightRaw) { if (last && last.top === rr.n) Object.assign(last, at); else G.sightings.push(at); }
+        G.sightRaw = rr.n;
+      } else G.sightRaw = 0;
+    }
+  }
   // X-ray: where the die probably is right now, and what's on top
   if (S.xray && G.t - G.xrT > 0.25) { G.xrT = G.t; G.xr = xray(); }
   if (G.still >= 1.3) think();
@@ -312,29 +369,73 @@ function smooth(tr) {
   });
 }
 function xray() {
-  const sm = summary(W8, CFG.dieMM).best, sim = simulate(smooth(G.traj), { R: G.R, yScale: sm.yScale, g: gFor(CFG.dieMM) });
-  const tp = topProbs(S24, propagate(S24, G.start, sim.hits, sm));
+  const sm = summary(W8, CFG.dieMM).best, Reff = Math.max(0.3, G.R - 0.6), st = G.startOff ? [G.startOff[0] / Reff, G.startOff[1] / Reff * sm.yScale] : [0, 0];
+  const sim = simulate(smooth(G.traj), { R: G.R, yScale: sm.yScale, g: gFor(CFG.dieMM), start: st });
+  const tp = topProbs(S24, propagate(S24, G.start, sim.hits, sm, 0, G.startYaw || 0));
   const best = tp.indexOf(Math.max(...tp));
   return { off: [sim.end[0], -sim.end[1] / sm.yScale], top: best + 1, p: tp[best], hits: sim.hits.length };
 }
 
 function think() {
   if (G.state !== 'shuffle') return;
-  const traj = smooth(G.traj);
+  const traj = smooth(G.traj), g = gFor(CFG.dieMM);
   let kicks = 0;
   if (clacks?.on) {
-    const sm = summary(W8, CFG.dieMM).best, heard = simulate(traj, { R: G.R, yScale: sm.yScale, g: gFor(CFG.dieMM) }).hits.filter(h => h.vn > 8).length;
+    const sm = summary(W8, CFG.dieMM).best, heard = simulate(traj, { R: G.R, yScale: sm.yScale, g }).hits.filter(h => h.vn > 8).length;
     kicks = Math.max(0, Math.min(5, (G.clackCount || 0) - heard - 2));
   }
   G.kicks = kicks;
-  G.pred = predict(S24, { traj, R: G.R, g: gFor(CFG.dieMM), start: G.start, kicks }, W8);
-  const p = G.pred.probs; G.guess = p.indexOf(Math.max(...p)) + 1; G.conf = p[G.guess - 1];
-  // flick through faces, slowing down, landing on the guess
-  const times = []; let x = 0, k = 0; while (x < 1.45) { times.push(x); x += 0.06 + k * k * 0.0035; k++; }
-  let prev = 0; G.roul = times.map((tt, i) => { let f; if (i === times.length - 1) f = G.guess; else { do f = 1 + Math.floor(Math.random() * 6); while (f === prev); } prev = f; return { t: G.t + tt, f }; });
+  // quick 2D model: instant backup, and what X-ray uses
+  G.pred2 = predict(S24, { traj, R: G.R, g, start: G.start, kicks, off: G.startOff, yaw: G.startYaw }, W8);
+  // full 3D physics: every trusted setting, a few runs each with small variations
+  // about 1000 simulated seconds in total keeps the wait short on a phone
+  const dur = traj[traj.length - 1].t - traj[0].t, runs = Math.max(2, Math.min(4, Math.floor(1000 / (K3 * (dur + 1.2)))));
+  const sightings = (G.sightings || []).slice(-8);
+  G.job = { traj, R: G.R, g, starts: G.starts3, yaw: G.startYaw || 0, off: G.startOff || [0, 0], particles: CLOUD.ps, runs, seed: CFG.rounds * 7919 + CFG.trainRounds * 104729 + 13, obsT: sightings.map(x => x.t), obs: sightings.map(x => x.top) };
+  Object.assign(G, { pred: null, res3: null, p3pure: null, lateFit: null, simDone: false, simProgress: 0, simFail: null, landing: null, flickAt: 0, flickF: 0 });
+  // last clear look through a see-through cup: also simulate from that moment, starting from what we saw
+  const seen = sightings[sightings.length - 1];
+  let late = null;
+  if (seen) {
+    const t1 = traj[0].t + seen.t, lt = traj.filter(q => q.t >= t1 - 0.05);
+    while (lt.length < 2) lt.push({ ...(lt[lt.length - 1] || traj[traj.length - 1]), t: (lt[lt.length - 1] || traj[traj.length - 1]).t + 0.1 });
+    let [ox, oy] = seen.off; const om = Math.hypot(ox, oy), lim = Math.max(0, G.R - 0.85); if (om > lim) { ox *= lim / om; oy *= lim / om; }
+    const ldur = lt[lt.length - 1].t - lt[0].t, lruns = Math.max(2, Math.min(4, Math.floor(500 / (K3 * (ldur + 1.2)))));
+    late = { traj: lt, R: G.R, g, starts: S24.list.filter(o => o.t === seen.top).map(o => ({ o, w: 1 })), yaw: -seen.ang * Math.PI / 180, off: [ox, oy], particles: CLOUD.ps, runs: lruns, seed: G.job.seed + 7 };
+  }
+  const liftsAfter = seen ? (G.liftT || []).filter(t => t > seen.t).length : (G.lifts || 0);
+  const scramble = probs => {
+    // lifts let the die tumble freely; unexplained clacks hint at extra tumbles
+    const s_ = Math.min(0.9, 1 - Math.pow(0.5, liftsAfter) * Math.pow(0.94, kicks));
+    return probs.map(p => (1 - s_) * p + s_ / 6);
+  };
+  run3D(G.job).then(res => {
+    G.res3 = res; G.p3 = D3.predict(res.counts, D3.postW(CLOUD.w, res.obsLik, res.hasObs), runs);
+    // what the physics alone said (no peeking): used to judge how good it is
+    G.p3pure = res.hasObs ? D3.predict(res.raw || res.counts, CLOUD.w, runs) : G.p3;
+    if (!late) return;
+    // how well the full-length sims explain what was seen; if they can't, trust the restart from the sighting
+    return run3D(late).then(r2 => {
+      const pl = D3.predict(r2.counts, CLOUD.w, late.runs), ev = CLOUD.w.reduce((a, w, k) => a + w * res.obsLik[k], 0) / Math.pow(0.9, sightings.length), r = Math.min(1, Math.max(0, ev));
+      G.lateFit = +r.toFixed(2); G.p3 = G.p3.map((v, i) => r * v + (1 - r) * pl[i]);
+    }).catch(() => {});
+  }).then(() => {
+    if (!G.res3) return;
+    // blend the 3D physics with the quick model, by how well each has been predicting; sightings only reach the 3D brain
+    const a = G.res3.hasObs ? Math.max(CFG.alpha, 0.97) : CFG.alpha;
+    G.pred = { probs: scramble(G.p3.map((v, i) => a * v + (1 - a) * G.pred2.probs[i])), per: G.pred2.per, mode: '3d' };
+  }).catch(err => {
+    G.simFail = String(err.message || err); G.pred = { probs: scramble(G.pred2.probs), per: G.pred2.per, mode: '2d' };
+  }).finally(() => { G.simDone = true; });
   sfx.quiet = false; sfx.rattle(1.5);
-  G.events.push({ t: +G.t.toFixed(2), guess: G.guess, conf: +G.conf.toFixed(3), probs: p.map(v => +v.toFixed(3)), kicks, peak: +G.peak.toFixed(1), R: +G.R.toFixed(2), n: G.traj.length });
   setState('think');
+}
+function landOnGuess() {
+  const p = G.pred.probs; G.guess = p.indexOf(Math.max(...p)) + 1; G.conf = p[G.guess - 1];
+  // a few slowing flicks that end on the guess
+  const times = [0, 0.12, 0.27, 0.45, 0.68]; let prev = G.flickF;
+  G.landing = times.map((tt, i) => { let f; if (i === times.length - 1) f = G.guess; else { do f = 1 + Math.floor(Math.random() * 6); while (f === prev); } prev = f; return { t: G.t + tt, f }; });
+  G.events.push({ t: +G.t.toFixed(2), guess: G.guess, conf: +G.conf.toFixed(3), probs: p.map(v => +v.toFixed(3)), mode: G.pred.mode, alpha: +CFG.alpha.toFixed(2), sims: G.job.particles.length * G.job.runs, hits3: G.res3 ? +G.res3.hits.toFixed(1) : null, lifts: G.lifts, liftProbe: +(G.liftProbe || 0).toFixed(2), kicks: G.kicks, peak: +G.peak.toFixed(1), R: +G.R.toFixed(2), off: G.startOff.map(v => +v.toFixed(2)), yaw: +(G.startYaw * 180 / Math.PI).toFixed(0), n: G.traj.length, sightings: (G.sightings || []).length, lateFit: G.lateFit ?? null, fail: G.simFail });
 }
 
 function lift(img, w, h, dt) {
@@ -352,16 +453,29 @@ function lift(img, w, h, dt) {
 
 function finish(n, how) {
   if (G.state !== 'reveal' && G.state !== 'confirm') return;
-  G.undo = { W8: Float64Array.from(W8), ai: CFG.ai, you: CFG.you, called: CFG.called, rounds: CFG.rounds };
+  G.undo = { W8: Float64Array.from(W8), cloud: JSON.parse(JSON.stringify(CLOUD)), alpha: CFG.alpha, ai: CFG.ai, you: CFG.you, called: CFG.called, rounds: CFG.rounds, trainRounds: CFG.trainRounds };
   const right = n === G.guess;
-  G.landed = n;
-  if (right) { CFG.ai++; CFG.called++; } else CFG.you++;
+  G.landed = n; G.trainRound = !!CFG.train;
+  if (!CFG.train) { if (right) { CFG.ai++; CFG.called++; } else CFG.you++; } else CFG.trainRounds++;
   CFG.rounds++;
-  W8 = learn(W8, G.pred.per, n);
+  W8 = learn(W8, G.pred2.per, n);
+  if (G.res3) {
+    CLOUD = D3.learn(CLOUD, G.res3.counts, G.job.runs, n, G.res3.hasObs ? G.res3.obsLik : null, CFG.rounds * 31 + 7 + CFG.trainRounds * 101);
+    // surprised? try some fresh settings
+    const p3 = G.p3pure || G.p3;
+    if (p3[n - 1] < 0.12) CLOUD = D3.rejuvenate(CLOUD, 0.25, CFG.rounds * 17 + 5);
+    // shift trust toward whichever brain saw it coming
+    // floors: a round both got wrong says little about which one to trust
+    const a = CFG.alpha, l3 = Math.max(0.03, p3[n - 1]), l2 = Math.max(0.03, G.pred2.probs[n - 1]);
+    CFG.alpha = Math.min(0.95, Math.max(0.1, a * l3 / (a * l3 + (1 - a) * l2)));
+  }
   save(); scoreUI(); $('round').textContent = 'ROUND ' + CFG.rounds;
-  const sub = right ? pick(G.conf > 0.6 ? LINES.aiWin : LINES.aiLucky) : pick(G.conf < 0.35 ? LINES.youWild : LINES.youWin);
-  banner(right ? 'Called it.' : 'You got me!', sub, right ? 'eye' : 'gold');
-  if (right) sfx.aiWin(); else { sfx.youWin(); burst(); }
+  if (CFG.train) { banner(right ? 'Called it.' : 'Learning…', right ? 'Nice. Getting the hang of your table.' : 'Noted. Tuning the physics.', right ? 'eye' : 'gold'); if (right) sfx.aiWin(); else sfx.sus(); }
+  else {
+    const sub = right ? pick(G.conf > 0.6 ? LINES.aiWin : LINES.aiLucky) : pick(G.conf < 0.35 ? LINES.youWild : LINES.youWin);
+    banner(right ? 'Called it.' : 'You got me!', sub, right ? 'eye' : 'gold');
+    if (right) sfx.aiWin(); else { sfx.youWin(); burst(); }
+  }
   G.events.push({ t: +G.t.toFixed(2), result: right ? 'ai' : 'you', landed: n, how });
   setState('result');
 }
@@ -377,17 +491,25 @@ function logic(dt) {
       buttons([{ label: 'Left', id: 'bLeft', fn: () => setHand(1) }, { label: 'Right', id: 'bRight', fn: () => setHand(-1) }]);
       break;
     case 'think': {
-      let cur = 0; for (const r of G.roul) if (G.t >= r.t) cur = r.f;
-      if (cur && cur !== G._lastF) { G._lastF = cur; }
-      say('Running the physics…', `${G.traj.length} cup positions${clacks?.on ? `, ${G.clackCount} clacks heard` : ''}`);
-      extra(cur ? `<div>${faceSVG(cur, 92)}</div>` : '', 'th' + cur);
+      if (!G.landing) {
+        // keep flicking faces while the simulations run
+        if (G.t - G.flickAt > 0.09) { let f; do f = 1 + Math.floor(Math.random() * 6); while (f === G.flickF); G.flickF = f; G.flickAt = G.t; }
+        const sims = G.job.particles.length * G.job.runs;
+        say('Running the physics…', `Simulating ${sims} ways the die could have moved`, G.simProgress);
+        extra(`<div>${faceSVG(G.flickF, 92)}</div>`, 'th' + G.flickF);
+        if (G.simDone && G.t - G.t0 > 1.3) landOnGuess();
+      } else {
+        let cur = G.flickF; for (const r of G.landing) if (G.t >= r.t) cur = r.f;
+        say('Running the physics…', 'Done.', 1); extra(`<div>${faceSVG(cur, 92)}</div>`, 'th' + cur);
+        if (G.t >= G.landing[G.landing.length - 1].t + 0.3) { sfx.reveal(); setState('reveal'); }
+      }
       buttons([]);
-      if (G.t >= G.roul[G.roul.length - 1].t + 0.25) { sfx.reveal(); setState('reveal'); }
       break;
     }
     case 'reveal': {
       const pct = Math.round(G.conf * 100);
-      say(`I think it’s a ${G.guess}.`, `${pct}% sure. Lift the cup!`, G.liftHold > 0 ? G.liftHold / 0.6 : null);
+      const why = [G.res3 ? `${Math.round(G.res3.hits)} hard bump${Math.round(G.res3.hits) === 1 ? '' : 's'} in the sims` : '', G.lifts ? `you lifted the cup ${G.lifts}×` : ''].filter(Boolean).join(' · ');
+      say(`I think it’s a ${G.guess}.`, `${pct}% sure${why ? ' · ' + why : ''}. Lift the cup!`, G.liftHold > 0 ? G.liftHold / 0.6 : null);
       extra(oddsHTML(G.pred.probs, G.guess), 'odds');
       if (G.t - G.t0 > 3 || G.manual) buttons([1, 2, 3, 4, 5, 6].map(n => ({ label: String(n), id: 'bF' + n, fn: () => finish(n, 'told') })), 'faces');
       else buttons([{ label: 'It landed on…', alt: true, id: 'bTell', fn: () => { G.manual = true; } }]);
@@ -400,6 +522,7 @@ function logic(dt) {
     }
     case 'result': {
       if (G.fixing) say('What did it really land on?', 'Tap the number on top. I’ll fix the score and learn from the right one.');
+      else if (G.trainRound) say(`Training round ${CFG.trainRounds} done`, `It landed on ${G.landed}. I said ${G.guess} (${Math.round(G.conf * 100)}% sure). The physics just got tuned a little.`);
       else say(G.landed === G.guess ? 'The Eye takes this round.' : 'You take this round.', `It landed on ${G.landed}. I said ${G.guess} (${Math.round(G.conf * 100)}% sure).`);
       extra(oddsHTML(G.pred.probs, G.guess), 'odds-r');
       if (G.fixing) buttons([1, 2, 3, 4, 5, 6].map(v => ({ label: String(v), id: 'bFix' + v, fn: () => fixResult(v) })), 'faces');
@@ -411,7 +534,7 @@ function logic(dt) {
 // "Wrong number?": put the score and learning back, then score it with the right number
 function fixResult(n) {
   if (!G.undo) return;
-  W8 = G.undo.W8; Object.assign(CFG, { ai: G.undo.ai, you: G.undo.you, called: G.undo.called, rounds: G.undo.rounds });
+  W8 = G.undo.W8; CLOUD = G.undo.cloud; CFG.alpha = G.undo.alpha; Object.assign(CFG, { ai: G.undo.ai, you: G.undo.you, called: G.undo.called, rounds: G.undo.rounds, trainRounds: G.undo.trainRounds });
   G.state = 'reveal'; G.fixing = false; finish(n, 'fixed');
 }
 function setHand(c) { CFG.chir = c; S24 = makeStates(c); save(); rescan(); }
@@ -438,7 +561,7 @@ function draw(t) {
   if (G.tapAt && t - G.tapAt.t < 1.2) { const p = toScr(G.tapAt.x, G.tapAt.y), k = (t - G.tapAt.t) / 1.2; ringAt(p, lenScr(G.dieSize || 12) * (0.9 + k * 1.5), `rgba(255,196,58,${1 - k})`, 4); }
   if (st === 'place' && G.dieSeen) {
     const d = G.dieSeen, p = toScr(d.cx, d.cy), r = lenScr(Math.max(d.bw, d.bh)) * 0.85;
-    const good = G.read && G.read.pips && (!CFG.exact || G.read.n === G.target.t);
+    const good = G.read && G.read.pips && (!isExact() || G.read.n === G.target.t);
     if (!G.read) label('your die', p.x, p.y - r - 18, COL.eye, 16);
     ringAt(p, r + 6, good ? COL.gold : COL.eye, 3, good ? null : [6, 7]);
     if (G.read && G.read.pips) {
@@ -526,6 +649,8 @@ function syncSheet() {
   document.querySelectorAll('#sheet .seg[data-k]').forEach(seg => seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(String(CFG[seg.dataset.k]) === b.dataset.v))));
   const sm = summary(W8, CFG.dieMM), dirs = [['rolls toward the wall it hits', sm.dir.toward], ['rolls away from the wall it hits', sm.dir.away], ['rolls any direction', sm.dir.any]].sort((a, b) => b[1] - a[1]);
   $('dieInfo').textContent = CFG.dieColor ? 'I know your die’s colour and find it by that.' : 'Not yet. Tap your die on the screen during a round.';
+  const m3 = D3.cloudMean(CLOUD);
+  $('brain3').textContent = CFG.rounds ? `3D physics tuned on ${CFG.rounds} round${CFG.rounds > 1 ? 's' : ''}: table grip ${m3.muG.toFixed(2)}, bounce ${m3.rest.toFixed(2)}, corner rounding ${m3.round.toFixed(2)}, cup lean ${m3.taper.toFixed(2)}. Trusting it ${Math.round(CFG.alpha * 100)}%, quick model ${Math.round((1 - CFG.alpha) * 100)}%.` : '3D physics: starting from typical values.';
   $('brain').textContent = CFG.rounds ? `${CFG.rounds} round${CFG.rounds > 1 ? 's' : ''}, called ${CFG.called}. Best guess so far: your die tips over at about ${sm.tipCm.toFixed(0)} cm/s and ${dirs[0][0]} (${Math.round(dirs[0][1] * 100)}% sure).` : 'Nothing yet. Play a few rounds.';
 }
 document.querySelectorAll('#sheet .seg[data-k]').forEach(seg => seg.addEventListener('click', e => {
@@ -538,7 +663,7 @@ $('bSet').onclick = () => { syncSheet(); $('sheet').classList.remove('hide'); };
 $('bClose').onclick = () => $('sheet').classList.add('hide');
 $('bRescan').onclick = () => { $('sheet').classList.add('hide'); rescan(); };
 $('bForgetDie').onclick = () => { CFG.dieColor = null; save(); syncSheet(); toast('Forgot your die. Tap it next time.', '', true); };
-$('bForget').onclick = () => { W8 = prior(); Object.assign(CFG, { rounds: 0, called: 0, ai: 0, you: 0 }); save(); scoreUI(); syncSheet(); };
+$('bForget').onclick = () => { W8 = prior(); CLOUD = D3.initParticles(K3, 7); CFG.alpha = 0.75; Object.assign(CFG, { rounds: 0, called: 0, ai: 0, you: 0 }); save(); scoreUI(); syncSheet(); };
 $('bFlip').onclick = () => { $('sheet').classList.add('hide'); startCam(see.facing === 'user' ? 'environment' : 'user').then(rescan).catch(showErr); };
 async function startCam(facing) {
   await see.start(facing, !!CFG.mic);
@@ -570,4 +695,4 @@ document.addEventListener('visibilitychange', () => {
   keepAwake(); if (video.paused && video.srcObject) video.play().catch(() => {});
 });
 if (DEBUG) $('debugBox').classList.remove('hide');
-window.__cupped = { G, CFG, S, see, bg, toScr, get W8() { return W8; }, setState, newRound, rescan, finish, think, summary: () => summary(W8, CFG.dieMM) };
+window.__cupped = { G, CFG, S, see, bg, toScr, get CLOUD() { return CLOUD; }, D3, get W8() { return W8; }, setState, newRound, rescan, finish, think, summary: () => summary(W8, CFG.dieMM) };

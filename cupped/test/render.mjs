@@ -84,3 +84,11 @@ export function half(img) {
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let j = 0; j < 4; j++) { const k = ((2 * y) * W + 2 * x) * 4 + j; d[(y * w + x) * 4 + j] = j === 3 ? 255 : (s[k] + s[k + 4] + s[k + W * 4] + s[k + W * 4 + 4]) / 4; }
   return o;
 }
+// A see-through cup (training mode): solid rim, faintly tinted inside so the die shows through.
+export function drawClearCup(img, { x, y, r, color = [170, 200, 230] }) {
+  paint(img, x - r - 2, y - r - 2, x + r + 2, y + r + 2, (px, py) => {
+    const d = Math.hypot(px - x, py - y), a = cov(d - r); if (!a) return null;
+    if (d > r * 0.88) return [color.map(v => Math.min(255, v * 1.1)), a * 0.95];
+    return [color, a * 0.18];
+  });
+}
