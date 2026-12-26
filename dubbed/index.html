@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Dubbed</title>
+<meta name="description" content="Pick a video, mute it, and record new voices for every character. Your lines scroll past in time, like a real dubbing studio.">
+<meta name="theme-color" content="#12100f">
+<link rel="icon" type="image/png" href="img/icon-180.png">
+<link rel="apple-touch-icon" href="img/icon-180.png">
+<link rel="preload" href="fonts/shantell-sans.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face{font-family:"National Park";src:url(fonts/national-park.woff2) format("woff2");font-weight:200 800;font-display:swap}
+@font-face{font-family:"Shantell Sans";src:url(fonts/shantell-sans.woff2) format("woff2");font-weight:300 800;font-display:swap}
+:root{--room:#12100f;--desk:#38413d;--desk-hi:#4b5751;--desk-lo:#262d2a;--ivory:#efe5cc;--ink:#221d18;--red:#d81f14;--dim:#c3bdab;--ui:"National Park",system-ui,sans-serif;--hand:"Shantell Sans","Comic Sans MS",cursive}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;background:var(--room);color:var(--ivory);font:500 17px/1.4 var(--ui);overscroll-behavior:none}
+body{overflow:hidden}
+button,input,textarea,select{font:inherit;color:inherit}
+h1,h2,p{margin:0}
+:focus-visible{outline:3px solid #ffd98a;outline-offset:3px}
+
+/* the room: foam walls that go red while you're recording */
+.wall,.wall i{position:fixed;inset:0;background:url(img/wall-off.webp) center top/cover}
+.wall i{background-image:url(img/wall-on.webp);opacity:0;transition:opacity .25s}
+.air .wall i{opacity:1}
+
+#app{position:fixed;inset:0;display:flex;flex-direction:column;max-width:620px;margin:0 auto;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+.bar{display:flex;align-items:center;gap:10px;min-height:58px;padding:6px 12px 6px 6px;flex:none}
+.bar h2{font-size:22px;font-weight:700;letter-spacing:.005em;flex:1;line-height:1.1}
+.back{width:46px;height:46px;border:0;background:none;display:grid;place-items:center;border-radius:12px;cursor:pointer}
+.back svg{width:26px;height:26px}
+.sign{position:relative;width:112px;height:44px;flex:none}
+.sign img{position:absolute;inset:0;width:100%;height:100%}
+.sign img+img{opacity:0;transition:opacity .08s}
+.air .sign img+img{opacity:1}
+
+.monitor{position:relative;flex:none;margin:0 10px;background:#000;border-radius:12px;overflow:hidden;height:min(calc((min(100vw,620px) - 20px)/var(--ar,1.777)),var(--mon,36dvh));box-shadow:0 0 0 2px #000,0 0 0 3px #3c3833,0 10px 24px rgba(0,0,0,.5);transition:height .25s}
+#app[data-s=mark]{--mon:27dvh}#app[data-s=lines]{--mon:25dvh}#app[data-s=roll]{--mon:31dvh}
+.monitor.big{height:min(calc((min(100vw,620px) - 20px)/var(--ar,1.777)),52dvh)}
+.monitor video{width:100%;height:100%;object-fit:contain;display:block;background:#000}
+.streamer{position:absolute;top:0;bottom:0;width:4px;left:0;background:#fff8e4;box-shadow:0 0 0 1px rgba(0,0,0,.35);will-change:transform}
+.count{position:absolute;left:50%;top:50%;width:104px;height:104px;margin:-52px;border-radius:50%;display:grid;place-items:center;background:rgba(18,16,15,.72);border:3px solid #fff8e4;font:800 62px/1 var(--ui);color:#fff8e4}
+.tag{position:absolute;left:10px;bottom:10px;background:rgba(18,16,15,.82);padding:4px 10px;border-radius:7px;font-size:15px;font-weight:600}
+
+/* the mixing desk everything sits on */
+.desk{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;margin-top:12px;background-color:var(--desk);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.55' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 .5 0 0 0 -.2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='.28'/%3E%3C/svg%3E");border-top:2px solid var(--desk-hi);box-shadow:0 -10px 30px rgba(0,0,0,.45)}
+.desk::before{content:"";position:absolute;inset:0;background:linear-gradient(rgba(216,31,20,.5),rgba(216,31,20,.12) 45%,transparent 80%);opacity:0;transition:opacity .2s;pointer-events:none}
+.air .desk::before{opacity:1}
+.scroll{position:relative;flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px 14px 8px}
+.foot{position:relative;flex:none;display:flex;gap:10px;padding:10px 14px calc(14px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(24,29,27,.55) 40%)}
+.say{color:#e2dcc9;font-size:17px;max-width:34em;margin-bottom:12px;text-wrap:pretty}
+.warn{color:#ffd98a;font-weight:600;min-height:0;margin:0 0 10px}
+.warn:empty{display:none}
+
+/* keys, like the ones on a tape machine */
+.key{flex:1;min-height:56px;border:0;border-radius:9px;padding:8px 16px;font-weight:700;font-size:19px;line-height:1.15;cursor:pointer;color:var(--ink);background:linear-gradient(#fbf4e1,#e4d9bd);box-shadow:0 5px 0 #a3987c,0 9px 14px rgba(0,0,0,.35),inset 0 1px 0 #fff;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.key:active{transform:translateY(4px);box-shadow:0 1px 0 #a3987c,0 3px 6px rgba(0,0,0,.35),inset 0 1px 0 #fff}
+.key.dark{color:var(--ivory);background:linear-gradient(#2f3734,#222826);box-shadow:0 5px 0 #141816,0 9px 14px rgba(0,0,0,.3),inset 0 1px 0 #55615b}
+.key.dark:active{box-shadow:0 1px 0 #141816,inset 0 1px 0 #55615b}
+.key.rec{color:#fff;background:linear-gradient(#e2362a,#b9170d);box-shadow:0 5px 0 #6d0c06,0 9px 14px rgba(0,0,0,.4),inset 0 1px 0 #ff8f82}
+.key.rec:active{box-shadow:0 1px 0 #6d0c06,inset 0 1px 0 #ff8f82}
+.key[disabled]{opacity:.42;pointer-events:none}
+.key small{display:block;font-weight:500;font-size:14.5px;margin-top:2px}
+.key.slim{flex:none;min-height:46px;font-size:16.5px;padding:6px 14px}
+.link{border:0;background:none;padding:12px 6px;min-height:44px;text-decoration:underline;text-underline-offset:4px;cursor:pointer;color:#e2dcc9;font-weight:600}
+
+/* board tape with a name written on it */
+.tape{display:inline-flex;align-items:center;min-height:34px;padding:2px 14px;color:var(--ink);font:700 19px/1.2 var(--hand);background:var(--t);clip-path:polygon(0 0,4px 12%,1px 28%,5px 46%,1px 64%,4px 82%,0 100%,100% 100%,calc(100% - 4px) 86%,calc(100% - 1px) 68%,calc(100% - 5px) 50%,calc(100% - 1px) 34%,calc(100% - 4px) 14%,100% 0);max-width:100%}
+.tape span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* home */
+#home{position:fixed;inset:0;display:flex;flex-direction:column;overflow:hidden auto}
+.scene{position:absolute;left:50%;top:clamp(-50px,calc((100dvh - 860px)*.42),0px);transform:translateX(-50%);width:max(100%,56dvh);max-width:760px;aspect-ratio:1170/1400;-webkit-mask:linear-gradient(#000 72%,transparent 97%);mask:linear-gradient(#000 72%,transparent 97%)}
+.scene img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.scene img+img{animation:flick 1.5s .35s both steps(1)}
+@keyframes flick{0%{opacity:0}18%{opacity:.8}23%{opacity:.1}38%{opacity:.15}41%{opacity:1}47%{opacity:.3}52%,100%{opacity:1}}
+.intro{position:relative;width:min(560px,100%);margin:auto auto 0;padding:230px 18px calc(16px + env(safe-area-inset-bottom));display:grid;gap:14px}
+.intro::before{content:"";position:absolute;inset:170px -100vw 0;background:linear-gradient(transparent,rgba(18,16,15,.94) 34%);pointer-events:none}
+.intro>*{position:relative}
+.intro h1{font-size:clamp(58px,18vw,92px);line-height:.86;font-weight:800;letter-spacing:-.025em;color:#fff6e2}
+.intro p{font-size:19px;color:#e8dfc8}.intro .warn{color:#ffd98a;margin:0}
+.keys{display:grid;gap:16px}
+.keys .key{flex:none;min-height:60px}
+.games{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:4px}
+.games a{color:var(--dim);text-decoration:none;font-weight:600;font-size:16px;text-align:center;padding:12px 4px;border-top:1px solid #4a443c}
+
+/* cast */
+.who{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.who input{flex:1;min-width:0;border:0;border-radius:0;height:52px;padding:0 18px;color:var(--ink);font:700 22px/1 var(--hand);background:var(--t);clip-path:polygon(0 0,5px 12%,1px 28%,6px 46%,1px 64%,5px 82%,0 100%,100% 100%,calc(100% - 5px) 86%,calc(100% - 1px) 68%,calc(100% - 6px) 50%,calc(100% - 1px) 34%,calc(100% - 5px) 14%,100% 0)}
+.who input::placeholder{color:rgba(34,29,24,.62)}
+.who input:focus{outline:none;box-shadow:inset 0 -4px 0 var(--ink)}
+.who button{width:46px;height:46px;border:0;background:none;cursor:pointer;display:grid;place-items:center;color:var(--dim)}
+
+/* mark */
+.lanes{display:block;width:100%;height:86px;border-radius:8px;background:#1b1f1d;touch-action:none;margin-bottom:12px}
+.transport{display:flex;gap:10px;margin-bottom:16px}
+#mark .scroll{display:flex;flex-direction:column}#mark .scroll>*{flex:none}#mark .lanes{height:76px}
+#mark .pads{flex:1 0 auto}
+.pads{display:grid;grid-template-columns:1fr 1fr;gap:12px;min-height:92px;padding-bottom:6px}
+.pads.n5,.pads.n6{grid-template-columns:repeat(3,1fr)}
+.pad{min-height:76px;border:0;border-radius:12px;background:linear-gradient(#2f3734,#222826);box-shadow:0 6px 0 #141816,inset 0 1px 0 #55615b;display:grid;place-content:center;justify-items:center;gap:8px;padding:10px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:pointer;color:#e2dcc9;font-size:15px}
+.pad.on{transform:translateY(5px);background:var(--t);box-shadow:0 1px 0 #141816,0 0 0 3px #fff8e4;color:var(--ink)}
+.pads.n1{grid-template-columns:1fr}
+
+
+/* lines */
+.card{background:#f3ecd9;color:var(--ink);border-radius:6px;padding:12px;margin-bottom:14px;box-shadow:0 6px 14px rgba(0,0,0,.3);border-bottom:9px solid var(--t)}
+.card header{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.card header select{appearance:none;-webkit-appearance:none;border:0;border-radius:0;padding:6px 14px;font:700 17px/1.2 var(--hand);background:var(--t);color:var(--ink);max-width:46%;min-height:38px}
+.card header em{font-style:normal;font-size:15px;color:#5d5447;flex:1;font-variant-numeric:tabular-nums}
+.card textarea{width:100%;min-height:58px;border:0;border-bottom:2px solid #b9ae94;border-radius:0;background:none;resize:none;padding:4px 2px 8px;font:600 20px/1.35 var(--hand);color:var(--ink);display:block}
+.card textarea:focus{outline:none;border-color:var(--ink)}
+.card textarea::placeholder{color:#6f6656}
+.mini{border:0;border-radius:7px;background:#2a302d;color:var(--ivory);font-weight:600;font-size:15.5px;min-height:44px;padding:6px 13px;cursor:pointer}
+.mini.soft{background:#ddd3bb;color:var(--ink)}
+.card .tight{font-size:15.5px;color:#8a1d12;font-weight:600;margin-top:8px}
+.trim{display:grid;grid-template-columns:auto 1fr 1fr;gap:8px;align-items:center;margin-top:10px;font-size:15.5px}
+.card footer{display:flex;gap:8px;margin-top:10px}
+
+/* booth */
+.strip{width:100%;display:flex;align-items:center;gap:12px;text-align:left;border:0;border-radius:10px;padding:14px;margin-bottom:12px;background:linear-gradient(#2f3734,#232927);box-shadow:inset 0 1px 0 #55615b,0 4px 0 #171b19;cursor:pointer;min-height:76px}
+.strip .tape{font-size:21px;min-height:40px}
+.strip .done{margin-left:auto;font-size:16px;color:#e2dcc9;text-align:right;flex:none}
+.leds{display:flex;gap:6px;justify-content:flex-end;margin-top:7px}
+.leds i{width:12px;height:12px;border-radius:50%;background:#121513;box-shadow:inset 0 1px 2px #000,0 0 0 1px #4b5751}
+.leds i.on{background:#ffd27a;box-shadow:0 0 0 1px #8d6a22}
+.band{display:block;width:100%;height:74px;flex:none;margin-top:12px;box-shadow:0 3px 10px rgba(0,0,0,.45);position:relative;z-index:1}
+#roll .desk{margin-top:0;border-top:0}
+.lineno{display:flex;align-items:center;gap:10px;margin-bottom:8px;font-size:16px;color:#e2dcc9}
+.lineno b{font-weight:600;flex:1}
+.lineno button{width:46px;height:44px;border:0;background:none;display:grid;place-items:center;cursor:pointer;color:var(--ivory)}
+.lineno button[disabled]{opacity:.3}
+.read{font:700 clamp(23px,6.6vw,30px)/1.25 var(--hand);color:#fff6e2;text-wrap:balance;margin-bottom:6px}
+.read.long{font-size:21px}
+.vu{display:block;width:min(210px,54%);flex:none;border-radius:8px;box-shadow:0 0 0 4px #1a1e1c,0 5px 12px rgba(0,0,0,.4)}
+.meter{display:flex;gap:16px;align-items:center;margin-top:10px}
+.meter p{font-size:16px;color:#e2dcc9;text-wrap:pretty}
+
+/* playback */
+.scrub{width:100%;height:44px;margin:0 0 4px;accent-color:var(--ivory);background:none}
+.row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 0;border-top:1px solid #4f5b55;min-height:56px}
+.row label,.row span{font-size:17px}.row small{display:block;color:#d6cfbb;font-size:15px}
+.sw{appearance:none;-webkit-appearance:none;width:58px;height:34px;border-radius:18px;background:#1b1f1d;position:relative;margin:0;flex:none;cursor:pointer;box-shadow:inset 0 0 0 2px #59665f}
+.sw::after{content:"";position:absolute;left:5px;top:5px;width:24px;height:24px;border-radius:50%;background:#9b9684;transition:transform .15s}
+.sw:checked{background:#6d5420;box-shadow:inset 0 0 0 2px #ffd27a}.sw:checked::after{transform:translateX(24px);background:#ffe0a0}
+.nud .key{font-size:24px;min-width:48px}
+.nud{display:flex;align-items:center;gap:6px;flex:none}.nud output{min-width:74px;text-align:center;font-variant-numeric:tabular-nums;font-weight:600}
+.busy{position:fixed;inset:0;display:grid;place-content:center;background:rgba(18,16,15,.86);z-index:9;font-size:20px;font-weight:600}
+@media(max-height:640px){.read{font-size:21px}.vu{width:130px}.say{font-size:16px;margin-bottom:9px}}
+@media(max-height:700px){.band{height:62px}.vu{width:150px}}
+@media(min-width:760px) and (min-height:560px){
+  .scene{left:0;top:50%;transform:translateY(-50%);width:auto;height:min(108dvh,1000px);max-width:none;-webkit-mask:linear-gradient(90deg,#000 62%,transparent);mask:linear-gradient(90deg,#000 62%,transparent)}
+  .intro{margin:auto 6vw auto auto;padding:40px 0;width:min(440px,44vw)}.intro::before{inset:-60vh -40vw -60vh -8vw;background:linear-gradient(90deg,transparent,rgba(18,16,15,.96) 32%)}
+}
+@media(orientation:landscape) and (max-height:520px){
+  .scene{left:0;top:-8vh;transform:none;width:52vw}.intro{width:46vw;margin:auto 3vw auto auto;padding:14px 0;gap:10px}.intro h1{font-size:48px}.intro p{font-size:16px}.intro::before{inset:-50vh -20vw -50vh -10vw;background:linear-gradient(90deg,transparent,rgba(18,16,15,.96) 26%)}.keys{gap:12px}.keys .key{min-height:46px;font-size:17px;padding:5px 14px}
+  #app{max-width:none;display:grid;grid-template-columns:46% 1fr;grid-template-rows:auto auto 1fr}
+  .bar{grid-column:1;min-height:48px;padding-block:2px}.bar h2{font-size:18px}.monitor,.monitor.big{grid-column:1;height:min(calc((46vw - 20px)/var(--ar,1.777)),calc(100dvh - 62px));align-self:start}#app[data-s=roll] .monitor{height:min(calc((46vw - 20px)/var(--ar,1.777)),calc(100dvh - 134px))}
+  .desk{grid-column:2;grid-row:1/-1;margin-top:0;border-top:0;border-left:2px solid var(--desk-hi)}.band{grid-column:1;grid-row:3;margin-top:8px}.foot{padding-top:6px;padding-bottom:12px}.key{min-height:46px;font-size:17px}
+}
+@media(prefers-reduced-motion:reduce){.scene img+img{animation:none}.wall i,.monitor{transition:none}}
+</style>
+</head>
+<body>
+<div class="wall" aria-hidden="true"><i></i></div>
+
+<main id="home">
+  <div class="scene" aria-hidden="true"><img src="img/booth-off.webp" alt=""><img src="img/booth-on.webp" alt=""></div>
+  <div class="intro">
+    <h1>Dubbed</h1>
+    <p>Mute any video and record new voices for everyone in it.</p>
+    <p class="warn" id="homeWarn" role="alert"></p>
+    <div class="keys">
+      <button class="key" id="resume" hidden></button>
+      <label class="key" id="pickKey" style="display:grid;place-items:center" tabindex="0" role="button">Pick a video<input type="file" id="file" accept="video/*" hidden></label>
+      <button class="key dark" id="practice">Try the practice clip<small>A fridge and a toaster, already set up</small></button>
+    </div>
+    <nav class="games" aria-label="Other games"><a href="../palmed/">Palmed</a><a href="../cupped/">Cupped</a><a href="../shadowed/">Shadowed</a></nav>
+  </div>
+</main>
+
+<div id="app" hidden>
+  <div class="bar"><button class="back" id="back" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4 7 12l8 8"/></svg></button><h2 id="title" tabindex="-1"></h2><div class="sign" id="sign" hidden role="img" aria-label="On air sign"><img src="img/sign-off.webp" alt=""><img src="img/sign-on.webp" alt=""></div></div>
+  <div class="monitor" id="monitor"><video id="video" playsinline webkit-playsinline preload="auto" disableremoteplayback></video><div class="streamer" id="streamer" hidden></div><div class="count" id="count" hidden></div><div class="tag" id="vtag" hidden></div></div>
+
+  <section id="cast" class="screen" hidden style="display:contents"><div class="desk"><div class="scroll">
+    <p class="say">Write one name on each strip of tape. You'll use them to mark who's talking.</p>
+    <div id="castList"></div><button class="link" id="addWho">Add another character</button></div>
+    <div class="foot"><button class="key dark" id="castPlay">Play the clip</button><button class="key" id="castNext">Next</button></div></div></section>
+
+  <section id="mark" class="screen" hidden style="display:contents"><div class="desk"><div class="scroll">
+    <p class="say" id="markSay"></p>
+    <canvas class="lanes" id="lanes" aria-label="Timeline of who talks when"></canvas>
+    <div class="transport"><button class="key slim" id="mPlay" style="flex:1">Play</button><button class="key dark slim" id="mSlow" aria-pressed="false">Slow</button><button class="key dark slim" id="mUndo">Undo</button></div>
+    <div class="pads" id="pads"></div></div>
+    <div class="foot"><button class="key" id="markNext">Next</button></div></div></section>
+
+  <section id="lines" class="screen" hidden style="display:contents"><div class="desk"><div class="scroll">
+    <p class="say">Type what each one really says. If you leave one blank, whoever records it gets to make something up.</p>
+    <div id="lineList"></div></div>
+    <div class="foot"><button class="key" id="linesNext">Go to the booth</button></div></div></section>
+
+  <section id="booth" class="screen" hidden style="display:contents"><div class="desk"><div class="scroll">
+    <p class="say" id="boothSay"></p><div id="strips"></div><button class="link" id="editClip">Change the names, times or words</button></div>
+    <div class="foot"><button class="key" id="watch">Watch it</button></div></div></section>
+
+  <section id="roll" class="screen" hidden style="display:contents"><canvas class="band" id="band" aria-hidden="true"></canvas><div class="desk"><div class="scroll">
+    <div class="lineno"><span class="tape" id="rollWho"><span></span></span><b id="rollNo"></b><button id="prevLine" aria-label="Previous line"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><button id="nextLine" aria-label="Next line"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button></div>
+    <p class="warn" id="rollWarn" role="alert"></p><p class="read" id="read"></p>
+    <div class="meter"><svg class="vu" id="vu" viewBox="0 0 200 118" aria-hidden="true"></svg><p id="rollSay" aria-live="polite"></p></div></div>
+    <div class="foot" id="rollFoot"></div></div></section>
+
+  <section id="play" class="screen" hidden style="display:contents"><div class="desk"><div class="scroll">
+    <input type="range" class="scrub" id="scrub" min="0" max="1" step="0.01" value="0" aria-label="Where you are in the clip">
+    <p class="warn" id="playWarn"></p>
+    <div class="row"><label for="keepOld">Old sound between lines<small>Keeps music and noises when nobody's talking</small></label><input type="checkbox" class="sw" id="keepOld"></div>
+    <div class="row"><span>Voice timing<small>If the voices feel early or late, fix it here</small></span><div class="nud"><button class="key dark slim" id="nEarly" aria-label="Move voices earlier">−</button><output id="nOut"></output><button class="key dark slim" id="nLate" aria-label="Move voices later">+</button></div></div>
+    <div class="row" style="justify-content:flex-start"><button class="link" id="redoSome">Redo a line</button><button class="link" id="newClip">Use a different video</button></div></div>
+    <div class="foot"><button class="key" id="pPlay">Play</button></div></div></section>
+</div>
+<div class="busy" id="busy" hidden role="status"></div>
+<script type="module" src="js/main.js?v=2"></script>
+</body>
+</html>

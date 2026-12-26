@@ -115,18 +115,18 @@ button:focus-visible{outline:3px solid var(--eye);outline-offset:3px}
 #go:active{transform:translateY(4px);box-shadow:0 4px 0 #a86f00}
 .setup{margin:16px 0 0;padding:14px 16px;border-radius:18px;background:rgba(7,8,32,.45);text-align:left;font-size:14.5px;color:var(--dim);max-width:36em}
 .setup b{color:var(--cream)}
-.games{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:min(560px,100%);margin:0 0 10px}
+.games{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;width:min(720px,100%);margin:0 0 10px}
 .games a{display:block;padding:10px 12px;border-radius:16px;text-decoration:none;color:var(--cream);background:rgba(0,0,0,.28);border:2px solid rgba(248,237,219,.18);font:400 18px/1.1 Ultra,serif;text-align:center}
 .games a small{display:block;margin-top:3px;font:600 12.5px "DM Sans",sans-serif;color:var(--dim)}
 .games a.on{background:var(--cream);color:var(--ink);border-color:var(--cream)}.games a.on small{color:var(--ink);opacity:.75}
 .games a:focus-visible{outline:3px solid var(--eye);outline-offset:3px}
-@media(max-width:520px){.games{gap:6px}.games a{font-size:15px;padding:8px 4px}.games a small{font-size:12px}}
+@media(max-width:520px){.games{gap:6px;grid-template-columns:1fr 1fr}.games a{font-size:15px;padding:8px 4px}.games a small{font-size:12px}}
 #status{min-height:1.4em;margin:8px 0 0;font-weight:600;color:var(--eye)}
 @media(max-width:560px){.how{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
 <section id="intro">
   <div class="wrap">
-    <nav class="games" aria-label="Choose a game"><a href="../palmed/">Palmed<small>Which hand is it in?</small></a><a href="../cupped/" class="on" aria-current="page">Cupped<small>What did the die land on?</small></a><a href="../shadowed/">Shadowed<small>Your shadow has a mind</small></a></nav>
+    <nav class="games" aria-label="Choose a game"><a href="../palmed/">Palmed<small>Which hand is it in?</small></a><a href="../cupped/" class="on" aria-current="page">Cupped<small>What did the die land on?</small></a><a href="../shadowed/">Shadowed<small>Your shadow has a mind</small></a><a href="../dubbed/">Dubbed<small>New voices for any video</small></a></nav>
     <svg id="art" viewBox="0 0 360 200" role="img" aria-label="An upside-down cup sliding on a table with a glowing eye watching it">
       <defs><radialGradient id="ir"><stop offset="0" stop-color="#06222b"/><stop offset=".45" stop-color="#06222b"/><stop offset=".5" stop-color="#43e4ff"/><stop offset="1" stop-color="#1aa7c4"/></radialGradient></defs>
       <ellipse cx="180" cy="178" rx="150" ry="16" fill="#070820" opacity=".55"/>

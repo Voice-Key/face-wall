@@ -1,0 +1,52 @@
+{
+ "name": "Who left the door open?",
+ "cast": [
+  {
+   "id": "fridge",
+   "name": "Fridge",
+   "color": 1
+  },
+  {
+   "id": "toaster",
+   "name": "Toaster",
+   "color": 5
+  }
+ ],
+ "lines": [
+  {
+   "id": "p0",
+   "who": "fridge",
+   "start": 1.45,
+   "end": 3.5999999999999996,
+   "text": "Somebody left my door open again."
+  },
+  {
+   "id": "p1",
+   "who": "toaster",
+   "start": 4.1000000000000005,
+   "end": 6.5,
+   "text": "Don't look at me. I don't have arms!"
+  },
+  {
+   "id": "p2",
+   "who": "fridge",
+   "start": 6.8,
+   "end": 8.8,
+   "text": "My milk is sweating, Toaster!"
+  },
+  {
+   "id": "p3",
+   "who": "toaster",
+   "start": 10.0,
+   "end": 12.55,
+   "text": "Okay, it was me. I used my cord."
+  },
+  {
+   "id": "p4",
+   "who": "fridge",
+   "start": 12.899999999999999,
+   "end": 14.0,
+   "text": "Respect."
+  }
+ ]
+}

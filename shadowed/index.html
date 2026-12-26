@@ -36,7 +36,7 @@ body.moving #cv{cursor:move}
   radial-gradient(ellipse at 50% 20%,#241d4a,var(--night) 45%,var(--night2));
   padding:calc(18px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left))}
 #intro .wrap{max-width:720px;margin:0 auto;min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:6px}
-.games{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:min(560px,100%);margin:0 0 8px}
+.games{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;width:min(720px,100%);margin:0 0 8px}
 .games a{display:block;padding:9px 8px;border-radius:16px;text-decoration:none;color:var(--cream);background:rgba(0,0,0,.28);border:2px solid var(--line);font:400 18px/1.1 Ultra,serif;text-align:center}
 .games a small{display:block;margin-top:3px;font:600 12.5px "DM Sans",sans-serif;color:var(--dim)}
 .games a.on{background:var(--cream);color:var(--ink);border-color:var(--cream)}.games a.on small{color:var(--ink);opacity:.75}
@@ -59,7 +59,7 @@ body.moving #cv{cursor:move}
 .setup b{color:var(--cream)}.setup ol{margin:6px 0 8px;padding-left:20px}.setup li{margin:3px 0}
 .setup .trick{border-top:1px solid var(--line);padding-top:8px;margin-top:6px}
 #status{min-height:1.4em;margin:8px 0 0;font-weight:600;color:var(--eye)}
-@media(max-width:520px){.pick{grid-template-columns:1fr}.games{gap:6px}.games a{font-size:15px;padding:8px 4px}.games a small{font-size:12px}}
+@media(max-width:520px){.pick{grid-template-columns:1fr}.games{gap:6px;grid-template-columns:1fr 1fr}.games a{font-size:15px;padding:8px 4px}.games a small{font-size:12px}}
 
 /* controls (projected too, so they stay compact and dark) */
 #panel{position:fixed;z-index:8;background:rgba(10,8,22,.94);border:2px solid var(--line);overflow:auto;-webkit-overflow-scrolling:touch;
@@ -95,7 +95,7 @@ body.moving #cv{cursor:move}
 
 <section id="intro">
   <div class="wrap">
-    <nav class="games" aria-label="Choose a game"><a href="../palmed/">Palmed<small>Which hand is it in?</small></a><a href="../cupped/">Cupped<small>What did the die land on?</small></a><a href="../shadowed/" class="on" aria-current="page">Shadowed<small>Your shadow has a mind</small></a></nav>
+    <nav class="games" aria-label="Choose a game"><a href="../palmed/">Palmed<small>Which hand is it in?</small></a><a href="../cupped/">Cupped<small>What did the die land on?</small></a><a href="../shadowed/" class="on" aria-current="page">Shadowed<small>Your shadow has a mind</small></a><a href="../dubbed/">Dubbed<small>New voices for any video</small></a></nav>
     <svg id="art" viewBox="0 0 360 206" role="img" aria-label="A person standing in front of a projected wall. Their shadow is behind them, and a second shadow beside it is waving on its own.">
       <defs>
         <radialGradient id="lit" cx="58%" cy="42%" r="72%"><stop offset="0" stop-color="#fff8e6"/><stop offset=".65" stop-color="#f5e6c4"/><stop offset="1" stop-color="#cbb68e"/></radialGradient>
